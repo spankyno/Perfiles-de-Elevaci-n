@@ -34,9 +34,10 @@ interface SidebarProps {
   isCalculating: boolean;
   unitSystem: UnitSystem;
   activeProfile: ElevationProfile | null;
-  pickingMode: 'origin' | 'destination' | 'waypoint' | null;
-  setPickingMode: (mode: 'origin' | 'destination' | 'waypoint' | null) => void;
   onImportFile?: (file: File) => void;
+  onNewTrace?: () => void;
+  isDrawing?: boolean;
+  onFinishDraw?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -50,9 +51,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isCalculating,
   unitSystem,
   activeProfile,
-  pickingMode,
-  setPickingMode,
   onImportFile,
+  onNewTrace,
+  isDrawing = false,
+  onFinishDraw,
 }) => {
   const [collapsedSections, setCollapsedSections] = useState({
     definition: false,
@@ -84,10 +86,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const handleRemoveWaypoint = (index: number) => {
-    if (waypoints.length <= 2) {
-      alert('El trazado requiere al menos un punto de origen y un punto de destino.');
-      return;
-    }
     setWaypoints(waypoints.filter((_, i) => i !== index));
   };
 
@@ -95,41 +93,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside className="w-full lg:w-96 bg-white border-r border-slate-200 flex flex-col h-full overflow-y-auto select-none shrink-0 shadow-xs">
-      {/* Header / Preset selector banner */}
-      <div className="p-4 border-b border-slate-100 bg-slate-50/50">
-        <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-          Rutas de Demostración GIS
+      {/* Primary actions: new trace / import */}
+      <div className="p-4 border-b border-slate-100 bg-slate-50/50 space-y-2">
+        <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
+          Empezar
         </label>
-        <div className="flex gap-2">
-          <select
-            value={selectedPresetIndex}
-            onChange={handlePresetSelect}
-            className="w-full text-xs bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-          >
-            {PRESET_ROUTES.map((route, i) => (
-              <option key={i} value={i}>
-                {route.name}
-              </option>
-            ))}
-          </select>
+        <div className="grid grid-cols-2 gap-2">
           <button
-            onClick={() => {
-              const preset = PRESET_ROUTES[selectedPresetIndex];
-              setWaypoints([preset.origin, preset.destination]);
-              onGenerateProfile(preset.name);
-            }}
+            type="button"
+            onClick={() => onNewTrace?.()}
             disabled={isCalculating}
-            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1 shadow-xs"
+            className={`flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-bold rounded-xl shadow-xs cursor-pointer disabled:opacity-50 transition-colors ${
+              isDrawing
+                ? 'bg-blue-700 text-white ring-2 ring-blue-300'
+                : 'bg-blue-600 hover:bg-blue-700 text-white'
+            }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Cargar</span>
+            <PlusCircle className="w-4 h-4" />
+            Nueva traza
           </button>
-        </div>
-        {onImportFile && (
-          <div className="mt-2">
-            <label className="flex items-center justify-center gap-2 w-full px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-dashed border-slate-300 rounded-lg hover:border-blue-400 hover:text-blue-600 cursor-pointer transition-colors">
-              <Plus className="w-3.5 h-3.5" />
-              Importar GPX / GeoJSON / KML
+          {onImportFile && (
+            <label className="flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:border-blue-400 hover:text-blue-700 rounded-xl cursor-pointer transition-colors shadow-xs">
+              <Plus className="w-4 h-4" />
+              Importar
               <input
                 type="file"
                 accept=".gpx,.geojson,.json,.kml"
@@ -141,8 +127,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
               />
             </label>
-          </div>
+          )}
+        </div>
+        <p className="text-[11px] text-slate-500 leading-snug">
+          {isDrawing
+            ? 'Haz clic en el mapa para añadir vértices. Termina con el botón del mapa, doble clic o Enter.'
+            : 'Dibuja en el mapa o carga GPX / GeoJSON / KML. Las rutas demo están más abajo.'}
+        </p>
+        {isDrawing && onFinishDraw && (
+          <button
+            type="button"
+            onClick={onFinishDraw}
+            disabled={waypoints.length < 2}
+            className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold rounded-xl cursor-pointer"
+          >
+            Terminar traza ({waypoints.length} pts)
+          </button>
         )}
+        <details className="text-xs">
+          <summary className="cursor-pointer text-slate-500 hover:text-slate-700 font-medium">
+            Rutas de demostración
+          </summary>
+          <div className="flex gap-2 mt-2">
+            <select
+              value={selectedPresetIndex}
+              onChange={handlePresetSelect}
+              className="w-full text-xs bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800"
+            >
+              {PRESET_ROUTES.map((route, i) => (
+                <option key={i} value={i}>
+                  {route.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                const preset = PRESET_ROUTES[selectedPresetIndex];
+                setWaypoints([preset.origin, preset.destination]);
+                onGenerateProfile(preset.name);
+              }}
+              disabled={isCalculating}
+              className="px-3 py-2 bg-slate-700 hover:bg-slate-800 text-white text-xs font-medium rounded-lg cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Cargar
+            </button>
+          </div>
+        </details>
       </div>
 
       <div className="p-4 space-y-4">
@@ -161,20 +193,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {!collapsedSections.definition && (
             <div className="p-4 space-y-3.5 border-t border-slate-100 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-700">Puntos del Recorrido (Carretera / Track)</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-700">Puntos del recorrido</span>
                 <button
-                  onClick={() => setPickingMode(pickingMode === 'waypoint' ? null : 'waypoint')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs ${
-                    pickingMode === 'waypoint'
-                      ? 'bg-emerald-600 text-white animate-pulse'
-                      : 'bg-blue-600 hover:bg-blue-700 text-white'
-                  }`}
+                  type="button"
+                  onClick={() => onNewTrace?.()}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer flex items-center gap-1.5"
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
-                  <span>{pickingMode === 'waypoint' ? 'Modo (+) Activo (Haz clic en mapa)' : 'Agregar punto (+)'}</span>
+                  <span>{isDrawing ? 'Dibujando…' : 'Dibujar en mapa'}</span>
                 </button>
               </div>
+              {waypoints.length === 0 && (
+                <p className="text-slate-400 text-[11px] py-2 text-center border border-dashed border-slate-200 rounded-lg">
+                  Sin puntos. Usa «Nueva traza» o importa un archivo.
+                </p>
+              )}
 
               {/* Waypoints list */}
               <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
@@ -198,15 +232,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </div>
                       </div>
 
-                      {waypoints.length > 2 && !isStart && !isEnd && (
-                        <button
+                      <button
+                          type="button"
                           onClick={() => handleRemoveWaypoint(index)}
                           className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors cursor-pointer shrink-0"
                           title="Eliminar punto"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      )}
                     </div>
                   );
                 })}

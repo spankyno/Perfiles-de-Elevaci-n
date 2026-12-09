@@ -6,109 +6,183 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { LatLng, ElevationProfile } from '../types';
-import { Layers, LocateFixed, Compass, Map as MapIcon, PlusCircle } from 'lucide-react';
+import {
+  Layers,
+  LocateFixed,
+  Compass,
+  Map as MapIcon,
+  Check,
+  Undo2,
+  X,
+  MousePointerClick,
+} from 'lucide-react';
+
+export type MapInteractionMode = 'idle' | 'draw';
 
 interface MapViewProps {
   waypoints: LatLng[];
   activeProfile: ElevationProfile | null;
-  pickingMode: 'origin' | 'destination' | 'waypoint' | null;
-  onPickCoordinate: (latLng: LatLng) => void;
+  interactionMode: MapInteractionMode;
+  onAddPoint: (latLng: LatLng) => void;
+  onFinishDraw: () => void;
+  onUndoPoint: () => void;
+  onCancelDraw: () => void;
   hoveredIndex: number | null;
+  /** When true, map claims more vertical space (drawing) */
+  expanded?: boolean;
 }
 
 export const MapView: React.FC<MapViewProps> = ({
   waypoints,
   activeProfile,
-  pickingMode,
-  onPickCoordinate,
+  interactionMode,
+  onAddPoint,
+  onFinishDraw,
+  onUndoPoint,
+  onCancelDraw,
   hoveredIndex,
+  expanded = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersGroupRef = useRef<L.LayerGroup | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
   const hoverMarkerRef = useRef<L.CircleMarker | null>(null);
+  const previewLineRef = useRef<L.Polyline | null>(null);
+
+  // Stable refs for event handlers (avoid stale closures)
+  const onAddPointRef = useRef(onAddPoint);
+  const onFinishDrawRef = useRef(onFinishDraw);
+  const interactionModeRef = useRef(interactionMode);
+  const waypointsRef = useRef(waypoints);
+  onAddPointRef.current = onAddPoint;
+  onFinishDrawRef.current = onFinishDraw;
+  interactionModeRef.current = interactionMode;
+  waypointsRef.current = waypoints;
 
   const [mapLayer, setMapLayer] = useState<'osm' | 'topo' | 'satellite'>('topo');
-  const [cursorCoords, setCursorCoords] = useState<LatLng>(waypoints[0] || { lat: 40.7842, lng: -4.0178 });
+  const [cursorCoords, setCursorCoords] = useState<LatLng>({ lat: 40.4, lng: -3.7 });
 
-  // Initialize Leaflet Map
+  // Initialize map once
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
-    const initialCenter = waypoints[0] || { lat: 40.7842, lng: -4.0178 };
     const map = L.map(mapContainerRef.current, {
-      center: [initialCenter.lat, initialCenter.lng],
-      zoom: 13,
+      center: [40.4, -3.7],
+      zoom: 6,
       zoomControl: false,
+      doubleClickZoom: false, // we use dblclick to finish drawing
     });
 
-    // Add zoom control top-right
     L.control.zoom({ position: 'topright' }).addTo(map);
 
-    const topoLayer = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
       maxZoom: 17,
-      attribution: 'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM | Map style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a>'
-    });
+      attribution:
+        'Map data: © OpenStreetMap, SRTM | Style: © OpenTopoMap',
+    }).addTo(map);
 
-    topoLayer.addTo(map);
     mapInstanceRef.current = map;
+    markersGroupRef.current = L.layerGroup().addTo(map);
 
-    const markersGroup = L.layerGroup().addTo(map);
-    markersGroupRef.current = markersGroup;
-
-    // Track mouse coordinates
     map.on('mousemove', (e: L.LeafletMouseEvent) => {
       setCursorCoords({
-        lat: Math.round(e.latlng.lat * 10000) / 10000,
-        lng: Math.round(e.latlng.lng * 10000) / 10000,
+        lat: Math.round(e.latlng.lat * 1e5) / 1e5,
+        lng: Math.round(e.latlng.lng * 1e5) / 1e5,
+      });
+
+      // Rubber-band preview while drawing
+      if (interactionModeRef.current === 'draw' && waypointsRef.current.length > 0) {
+        const last = waypointsRef.current[waypointsRef.current.length - 1];
+        const latlngs: [number, number][] = [
+          [last.lat, last.lng],
+          [e.latlng.lat, e.latlng.lng],
+        ];
+        if (!previewLineRef.current) {
+          previewLineRef.current = L.polyline(latlngs, {
+            color: '#2563eb',
+            weight: 2,
+            opacity: 0.5,
+            dashArray: '4, 6',
+          }).addTo(map);
+        } else {
+          previewLineRef.current.setLatLngs(latlngs);
+        }
+      } else if (previewLineRef.current) {
+        previewLineRef.current.remove();
+        previewLineRef.current = null;
+      }
+    });
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      if (interactionModeRef.current !== 'draw') return;
+      onAddPointRef.current({
+        lat: Math.round(e.latlng.lat * 1e6) / 1e6,
+        lng: Math.round(e.latlng.lng * 1e6) / 1e6,
       });
     });
 
-    // Click handler for picking waypoints
-    map.on('click', (e: L.LeafletMouseEvent) => {
-      onPickCoordinate({
-        lat: Math.round(e.latlng.lat * 10000) / 10000,
-        lng: Math.round(e.latlng.lng * 10000) / 10000,
-      });
+    map.on('dblclick', (e: L.LeafletMouseEvent) => {
+      if (interactionModeRef.current !== 'draw') return;
+      L.DomEvent.stop(e);
+      // Finish without adding an extra point (double-click already fired a click in some browsers;
+      // we rely on finish only)
+      onFinishDrawRef.current();
+    });
+
+    // Fix size after mount
+    requestAnimationFrame(() => {
+      map.invalidateSize();
     });
 
     return () => {
       map.remove();
       mapInstanceRef.current = null;
+      markersGroupRef.current = null;
+      polylineRef.current = null;
+      previewLineRef.current = null;
     };
   }, []);
 
-  // Switch map tile layers
+  // Invalidate size when expanded / layout changes
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const t = setTimeout(() => map.invalidateSize(), 80);
+    return () => clearTimeout(t);
+  }, [expanded, interactionMode]);
+
+  // Tile layers
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    map.eachLayer(layer => {
-      if (layer instanceof L.TileLayer) {
-        map.removeLayer(layer);
-      }
+    map.eachLayer((layer) => {
+      if (layer instanceof L.TileLayer) map.removeLayer(layer);
     });
 
     if (mapLayer === 'topo') {
       L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
         maxZoom: 17,
-        attribution: 'Map data &copy; OpenStreetMap contributors, SRTM'
+        attribution: '© OpenStreetMap, SRTM, OpenTopoMap',
       }).addTo(map);
     } else if (mapLayer === 'osm') {
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
-        attribution: '&copy; OpenStreetMap contributors'
+        attribution: '© OpenStreetMap',
       }).addTo(map);
     } else {
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 18,
-        attribution: 'Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, swisstopo, and the GIS User Community'
-      }).addTo(map);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        {
+          maxZoom: 18,
+          attribution: 'Tiles © Esri',
+        }
+      ).addTo(map);
     }
   }, [mapLayer]);
 
-  // Update markers and route polyline when waypoints or activeProfile changes
+  // Markers + polyline from waypoints
   useEffect(() => {
     const map = mapInstanceRef.current;
     const markersGroup = markersGroupRef.current;
@@ -116,45 +190,57 @@ export const MapView: React.FC<MapViewProps> = ({
 
     markersGroup.clearLayers();
 
-    // Render all waypoints
     waypoints.forEach((wp, index) => {
       const isStart = index === 0;
-      const isEnd = index === waypoints.length - 1;
-      const bgColor = isStart ? '#16a34a' : isEnd ? '#dc2626' : '#2563eb';
-      const labelText = isStart ? 'Inicio' : isEnd ? 'Fin' : `${index + 1}`;
+      const isEnd = index === waypoints.length - 1 && waypoints.length > 1;
+      const bgColor = isStart ? '#16a34a' : isEnd && interactionMode !== 'draw' ? '#dc2626' : '#2563eb';
+      const labelText = isStart ? 'A' : isEnd && interactionMode !== 'draw' ? 'B' : String(index + 1);
 
       const icon = L.divIcon({
         className: 'custom-map-marker',
-        html: `<div style="background-color: ${bgColor}; width: 22px; height: 22px; border-radius: 50%; border: 2px solid white; box-shadow: 0 2px 5px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; color: white; font-size: 10px; font-weight: bold;">${labelText}</div>`,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11]
+        html: `<div style="background:${bgColor};width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:10px;font-weight:700;font-family:system-ui,sans-serif">${labelText}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
       });
 
-      L.marker([wp.lat, wp.lng], { icon })
-        .bindPopup(`<b>${isStart ? 'Origen (Inicio)' : isEnd ? 'Destino (Fin)' : `Punto de Ruta ${index}`}</b><br/>Lat: ${wp.lat}, Lng: ${wp.lng}`)
+      L.marker([wp.lat, wp.lng], { icon, zIndexOffset: 100 + index })
+        .bindPopup(
+          `<b>${isStart ? 'Inicio' : isEnd && interactionMode !== 'draw' ? 'Fin' : `Punto ${index + 1}`}</b><br/>${wp.lat.toFixed(5)}, ${wp.lng.toFixed(5)}`
+        )
         .addTo(markersGroup);
     });
 
-    // Polyline connecting waypoints
-    const latlngs = waypoints.map(wp => [wp.lat, wp.lng] as [number, number]);
     if (polylineRef.current) {
       polylineRef.current.remove();
+      polylineRef.current = null;
     }
 
-    const polyline = L.polyline(latlngs, {
-      color: '#2563eb',
-      weight: 4,
-      opacity: 0.85,
-      dashArray: '8, 6'
-    }).addTo(map);
-    polylineRef.current = polyline;
-
-    if (latlngs.length > 0) {
-      map.fitBounds(polyline.getBounds(), { padding: [60, 60] });
+    if (waypoints.length >= 2) {
+      const latlngs = waypoints.map((wp) => [wp.lat, wp.lng] as [number, number]);
+      polylineRef.current = L.polyline(latlngs, {
+        color: '#2563eb',
+        weight: 4,
+        opacity: 0.9,
+        dashArray: interactionMode === 'draw' ? '6, 6' : undefined,
+      }).addTo(map);
     }
-  }, [waypoints]);
 
-  // Handle chart hover synchronization cursor on map
+    // During draw: only pan to last point (don't zoom-jump). Idle: fit bounds.
+    if (waypoints.length === 0) return;
+
+    if (interactionMode === 'draw') {
+      const last = waypoints[waypoints.length - 1];
+      const z = map.getZoom();
+      if (z < 11) map.setView([last.lat, last.lng], 12, { animate: true });
+      else map.panTo([last.lat, last.lng], { animate: true });
+    } else if (waypoints.length >= 2 && polylineRef.current) {
+      map.fitBounds(polylineRef.current.getBounds(), { padding: [48, 48], maxZoom: 14 });
+    } else if (waypoints.length === 1) {
+      map.setView([waypoints[0].lat, waypoints[0].lng], 12);
+    }
+  }, [waypoints, interactionMode]);
+
+  // Chart hover marker
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !activeProfile) return;
@@ -164,99 +250,154 @@ export const MapView: React.FC<MapViewProps> = ({
       if (!hoverMarkerRef.current) {
         hoverMarkerRef.current = L.circleMarker([pt.lat, pt.lng], {
           radius: 8,
-          color: '#ffffff',
+          color: '#fff',
           weight: 2,
           fillColor: '#ea580c',
-          fillOpacity: 1
+          fillOpacity: 1,
         }).addTo(map);
       } else {
         hoverMarkerRef.current.setLatLng([pt.lat, pt.lng]);
       }
-    } else {
-      if (hoverMarkerRef.current) {
-        hoverMarkerRef.current.remove();
-        hoverMarkerRef.current = null;
-      }
+    } else if (hoverMarkerRef.current) {
+      hoverMarkerRef.current.remove();
+      hoverMarkerRef.current = null;
     }
   }, [hoveredIndex, activeProfile]);
 
-  const handleCenterRoute = () => {
-    const map = mapInstanceRef.current;
-    if (!map || waypoints.length === 0) return;
-    if (polylineRef.current) {
-      map.fitBounds(polylineRef.current.getBounds(), { padding: [60, 60] });
-    } else {
-      map.setView([waypoints[0].lat, waypoints[0].lng], 13);
-    }
-  };
+  // Keyboard: Enter finish, Backspace undo, Esc cancel
+  useEffect(() => {
+    if (interactionMode !== 'draw') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        onFinishDraw();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancelDraw();
+      } else if (e.key === 'Backspace' && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        onUndoPoint();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [interactionMode, onFinishDraw, onCancelDraw, onUndoPoint]);
 
-  const isCrosshair = pickingMode === 'waypoint';
+  const isDraw = interactionMode === 'draw';
+  const canFinish = waypoints.length >= 2;
 
   return (
-    <div className={`relative w-full h-full min-h-[380px] bg-slate-100 flex-1 overflow-hidden ${isCrosshair ? 'cursor-crosshair' : ''}`}>
-      {/* Map Container */}
-      <div ref={mapContainerRef} className={`w-full h-full z-10 ${isCrosshair ? 'cursor-crosshair' : ''}`} />
+    <div
+      className={`relative w-full bg-slate-100 overflow-hidden ${
+        expanded || isDraw ? 'flex-[2] min-h-[420px]' : 'flex-1 min-h-[280px]'
+      } ${isDraw ? 'cursor-crosshair' : ''}`}
+    >
+      <div ref={mapContainerRef} className="w-full h-full z-10 absolute inset-0" />
 
-      {/* Picking mode indicator banner with (+) symbol */}
-      {isCrosshair && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 bg-emerald-600 text-white px-5 py-2.5 rounded-full shadow-lg text-xs font-semibold flex items-center gap-2.5 animate-bounce pointer-events-none">
-          <PlusCircle className="w-4 h-4 text-white animate-spin" />
-          <span>Modo Agregar Puntos (+): Haga clic en el mapa para añadir un punto al trazado de la carretera</span>
+      {/* Drawing toolbar — primary way to finish */}
+      {isDraw && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 max-w-[min(96vw,520px)] pointer-events-none">
+          <div className="bg-blue-600 text-white px-4 py-2 rounded-full shadow-lg text-xs font-semibold flex items-center gap-2 pointer-events-none">
+            <MousePointerClick className="w-4 h-4 shrink-0" />
+            <span>
+              Clic para añadir puntos · Doble clic o «Terminar» para cerrar la traza
+              {waypoints.length > 0 ? ` (${waypoints.length})` : ''}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 pointer-events-auto">
+            <button
+              type="button"
+              onClick={onUndoPoint}
+              disabled={waypoints.length === 0}
+              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 shadow-md hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Deshacer
+            </button>
+            <button
+              type="button"
+              onClick={onFinishDraw}
+              disabled={!canFinish}
+              className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md disabled:opacity-40 cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Terminar traza
+            </button>
+            <button
+              type="button"
+              onClick={onCancelDraw}
+              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 shadow-md hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              Cancelar
+            </button>
+          </div>
+          <p className="text-[10px] text-slate-600 bg-white/90 px-2 py-0.5 rounded-md shadow-sm">
+            Atajos: Enter = terminar · Retroceso = deshacer · Esc = cancelar
+          </p>
         </div>
       )}
 
-      {/* Map Floating Toolbar */}
-      <div className="absolute top-4 right-4 z-20 flex flex-col gap-2 bg-white/90 backdrop-blur-md p-1.5 rounded-xl border border-slate-200 shadow-md">
+      {/* Layer toolbar */}
+      <div className="absolute top-3 right-3 z-20 flex flex-col gap-1.5 bg-white/95 backdrop-blur-md p-1.5 rounded-xl border border-slate-200 shadow-md">
         <button
+          type="button"
           onClick={() => setMapLayer('topo')}
-          className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-            mapLayer === 'topo' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-700 hover:bg-slate-100'
+          className={`p-2 rounded-lg text-xs font-medium cursor-pointer flex items-center gap-1.5 ${
+            mapLayer === 'topo' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
           }`}
-          title="Mapa Topográfico"
+          title="Topográfico"
         >
           <Compass className="w-4 h-4" />
-          <span className="hidden sm:inline">Topo</span>
         </button>
-
         <button
+          type="button"
           onClick={() => setMapLayer('osm')}
-          className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-            mapLayer === 'osm' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-700 hover:bg-slate-100'
+          className={`p-2 rounded-lg text-xs font-medium cursor-pointer flex items-center gap-1.5 ${
+            mapLayer === 'osm' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
           }`}
-          title="OpenStreetMap"
+          title="OSM"
         >
           <MapIcon className="w-4 h-4" />
-          <span className="hidden sm:inline">OSM</span>
         </button>
-
         <button
+          type="button"
           onClick={() => setMapLayer('satellite')}
-          className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-            mapLayer === 'satellite' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-700 hover:bg-slate-100'
+          className={`p-2 rounded-lg text-xs font-medium cursor-pointer flex items-center gap-1.5 ${
+            mapLayer === 'satellite' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
           }`}
-          title="Satélite Esri"
+          title="Satélite"
         >
           <Layers className="w-4 h-4" />
-          <span className="hidden sm:inline">Satélite</span>
         </button>
-
         <div className="border-t border-slate-200 my-0.5" />
-
         <button
-          onClick={handleCenterRoute}
-          className="p-2 rounded-lg text-xs text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer flex items-center gap-1.5"
-          title="Centrar recorrido"
+          type="button"
+          onClick={() => {
+            const map = mapInstanceRef.current;
+            if (!map || waypoints.length === 0) return;
+            if (polylineRef.current) {
+              map.fitBounds(polylineRef.current.getBounds(), { padding: [48, 48] });
+            } else {
+              map.setView([waypoints[0].lat, waypoints[0].lng], 13);
+            }
+          }}
+          className="p-2 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+          title="Centrar"
         >
           <LocateFixed className="w-4 h-4 text-blue-600" />
-          <span className="hidden sm:inline">Centrar</span>
         </button>
       </div>
 
-      {/* Coordinate Indicator Footer Bar */}
-      <div className="absolute bottom-3 left-3 z-20 bg-white/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200/80 shadow-xs flex items-center gap-4 text-[11px] font-mono text-slate-600">
-        <div>Lat: <strong className="text-slate-800">{cursorCoords.lat}</strong></div>
-        <div>Lng: <strong className="text-slate-800">{cursorCoords.lng}</strong></div>
-        <div className="hidden sm:block text-slate-400">| Puntos: {waypoints.length}</div>
+      <div className="absolute bottom-3 left-3 z-20 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200 shadow-xs flex items-center gap-3 text-[11px] font-mono text-slate-600">
+        <div>
+          Lat: <strong className="text-slate-800">{cursorCoords.lat}</strong>
+        </div>
+        <div>
+          Lng: <strong className="text-slate-800">{cursorCoords.lng}</strong>
+        </div>
+        <div className="text-slate-400">| {waypoints.length} pts</div>
+        {isDraw && <div className="text-blue-600 font-semibold">Dibujando</div>}
       </div>
     </div>
   );
