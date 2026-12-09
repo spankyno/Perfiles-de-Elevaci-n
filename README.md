@@ -1,20 +1,97 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Elevation Profile Studio
 
-# Run and deploy your AI Studio app
+Aplicación web GIS profesional para generar **perfiles topográficos reales** a partir de modelos digitales de elevación (DEM) gratuitos.
 
-This contains everything you need to run your app locally.
+Conserva la interfaz original (React + TypeScript + Vite + Tailwind + Leaflet + Apache ECharts) y sustituye los datos simulados por consultas reales a proveedores DEM.
 
-View your app in AI Studio: https://ai.studio/apps/edba7955-e77b-47fa-8c9a-dbac70e97fd3
+## Características
 
-## Run Locally
+- Perfil entre dos puntos o polilínea multipunto
+- Proveedores DEM (adaptadores modulares):
+  - **IGN / IDEE MDT05** (España) — proceso OGC `elevationProfile` y `getElevation`
+  - **Open Topo Data** — SRTM 30 m y EU-DEM 25 m
+  - **Open-Elevation**
+  - **elevation-api.eu**
+- Selección automática por geografía (España → IGN; Europa → EU-DEM; resto → SRTM)
+- Modos de precisión: Rápido / Equilibrado / Preciso / Personalizado
+- Estadísticas: distancia, desnivel +, desnivel −, min/max/media, pendientes, distribución
+- Gráfico ECharts sincronizado con el mapa
+- Mapa Leaflet (OSM / OpenTopoMap)
+- Importación GPX, GeoJSON, KML
+- Exportación CSV, GPX, GeoJSON, JSON completo
+- Comparador multi-DEM
+- Sin registro obligatorio y sin APIs de pago
 
-**Prerequisites:**  Node.js
+## Requisitos
 
+- Node.js 20+ (o Bun)
+- Navegador moderno con soporte `fetch` y `AbortSignal.timeout`
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Instalación
+
+```bash
+cd elevation-profile-studio
+npm install
+npm run dev
+```
+
+Abre `http://localhost:3000`.
+
+## Construcción
+
+```bash
+npm run build
+npm run preview
+```
+
+Salida en `dist/`.
+
+## Despliegue en Cloudflare Pages
+
+1. Conecta el repositorio o sube la carpeta del proyecto.
+2. **Build command:** `npm run build`
+3. **Build output directory:** `dist`
+4. Framework preset: Vite (opcional)
+5. Las Functions en `functions/api/[[path]].ts` se despliegan automáticamente si usas Pages Functions.
+
+No se requieren variables de entorno para el funcionamiento básico (proveedores públicos sin API key).
+
+## Arquitectura
+
+```
+src/
+  components/     # UI (MapView, ElevationChart, Sidebar, modals…)
+  services/
+    elevationService.ts   # Motor de perfiles, auto-selección, export/import
+    providers/            # Adaptadores DEM (DemAdapter)
+  lib/geo.ts              # Haversine, muestreo, stats, smoothing
+  App.tsx                 # Estado global y orquestación
+functions/api/            # Cloudflare Pages Function (proxy opcional)
+```
+
+Cada proveedor implementa:
+
+- `getElevation` / `getElevations`
+- `getProfile` (opcional, nativo IGN)
+- `getMetadata` / `checkAvailability`
+
+## Limitaciones de los servicios gratuitos
+
+| Proveedor | Notas |
+|-----------|--------|
+| IGN MDT05 | Cobertura España peninsular y Baleares. Timeouts largos en recorridos densos. |
+| Open Topo Data | ~1 petición/s, ~1000/día en API pública, máx. 100 ubicaciones/petición. |
+| Open-Elevation | Servicio comunitario; puede tener latencia o límites variables. |
+| elevation-api.eu | Cuotas públicas; puede desactivarse si deja de estar disponible. |
+
+La separación de muestreo (5–100 m) **no** equivale a la resolución del DEM. El UI muestra resolución del modelo y número de muestras.
+
+## Licencia
+
+Código de la aplicación: Apache-2.0 (según cabeceras de origen).
+
+Datos de elevación: sujetos a las condiciones de cada proveedor (IGN, OpenTopography/OpenTopoData, etc.).
+
+## Hoja de ruta
+
+Ver [ROADMAP.md](./ROADMAP.md). La **Fase 1** (ajustes, historial IndexedDB, debounce, errores accionables y metadatos de análisis) está implementada.

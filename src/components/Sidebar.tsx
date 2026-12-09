@@ -36,6 +36,7 @@ interface SidebarProps {
   activeProfile: ElevationProfile | null;
   pickingMode: 'origin' | 'destination' | 'waypoint' | null;
   setPickingMode: (mode: 'origin' | 'destination' | 'waypoint' | null) => void;
+  onImportFile?: (file: File) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -51,6 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeProfile,
   pickingMode,
   setPickingMode,
+  onImportFile,
 }) => {
   const [collapsedSections, setCollapsedSections] = useState({
     definition: false,
@@ -123,6 +125,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span>Cargar</span>
           </button>
         </div>
+        {onImportFile && (
+          <div className="mt-2">
+            <label className="flex items-center justify-center gap-2 w-full px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-dashed border-slate-300 rounded-lg hover:border-blue-400 hover:text-blue-600 cursor-pointer transition-colors">
+              <Plus className="w-3.5 h-3.5" />
+              Importar GPX / GeoJSON / KML
+              <input
+                type="file"
+                accept=".gpx,.geojson,.json,.kml"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onImportFile(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+        )}
       </div>
 
       <div className="p-4 space-y-4">
@@ -208,7 +228,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-slate-600">
                 <span className="text-slate-500">Distancia acumulada estimada:</span>
                 <span className="font-semibold text-slate-900 font-mono">
-                  {activeProfile ? `${activeProfile.stats.totalDistance} km` : '14.8 km'}
+                  {activeProfile ? `${activeProfile.stats.totalDistance.toFixed(1)} km` : '—'}
                 </span>
               </div>
 

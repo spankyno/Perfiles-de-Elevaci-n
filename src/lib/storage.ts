@@ -1,0 +1,282 @@
+/**
+ * Local persistence: settings (localStorage) + profile history (IndexedDB).
+ */
+
+import type {
+  AnalysisQualityConfig,
+  ElevationProfile,
+  LatLng,
+  UnitSystem,
+} from '../types';
+
+const SETTINGS_KEY = 'eps.settings.v1';
+const DB_NAME = 'elevation-profile-studio';
+const DB_VERSION = 1;
+const STORE_HISTORY = 'profiles';
+
+export interface AppSettings {
+  unitSystem: UnitSystem;
+  isDarkMode: boolean;
+  selectedProviderId: string;
+  qualityConfig: AnalysisQualityConfig;
+  lastWaypoints: LatLng[];
+  lastRouteName?: string;
+}
+
+const DEFAULT_QUALITY: AnalysisQualityConfig = {
+  mode: 'balanced',
+  sampleSeparation: 30,
+  modelResolution: '30m',
+  interpolation: 'bilinear',
+  smoothing: true,
+  showSlopes: true,
+  showSamples: false,
+  showAdvancedStats: true,
+};
+
+export function loadSettings(): Partial<AppSettings> {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch (e) {
+    console.warn('No se pudieron guardar los ajustes', e);
+  }
+}
+
+export function defaultQualityConfig(): AnalysisQualityConfig {
+  return { ...DEFAULT_QUALITY };
+}
+
+// ---- IndexedDB history ----
+
+export interface HistoryEntry {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  providerId: string;
+  providerName?: string;
+  modelName?: string;
+  modelResolution?: string;
+  sampleCount?: number;
+  sampleSeparationM?: number;
+  responseMs?: number;
+  statsSummary: {
+    totalDistance: number;
+    elevationGain: number;
+    elevationLoss: number;
+    minElevation: number;
+    maxElevation: number;
+  };
+  /** Full profile payload for restore */
+  profile: ElevationProfile;
+  waypoints: LatLng[];
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB no disponible'));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+    req.onsuccess = () => resolve(req.result);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_HISTORY)) {
+        const store = db.createObjectStore(STORE_HISTORY, { keyPath: 'id' });
+        store.createIndex('updatedAt', 'updatedAt', { unique: false });
+        store.createIndex('name', 'name', { unique: false });
+      }
+    };
+  });
+}
+
+function profileToEntry(profile: ElevationProfile, waypoints: LatLng[]): HistoryEntry {
+  const now = new Date().toISOString();
+  return {
+    id: profile.id,
+    name: profile.name,
+    createdAt: profile.createdAt || now,
+    updatedAt: now,
+    providerId: profile.providerId,
+    providerName: profile.providerName,
+    modelName: profile.modelName,
+    modelResolution: profile.modelResolution,
+    sampleCount: profile.sampleCount,
+    sampleSeparationM: profile.sampleSeparationM,
+    responseMs: profile.responseMs,
+    statsSummary: {
+      totalDistance: profile.stats.totalDistance,
+      elevationGain: profile.stats.elevationGain,
+      elevationLoss: profile.stats.elevationLoss,
+      minElevation: profile.stats.minElevation,
+      maxElevation: profile.stats.maxElevation,
+    },
+    profile,
+    waypoints: waypoints.map((w) => ({ lat: w.lat, lng: w.lng })),
+  };
+}
+
+export async function saveProfileToHistory(
+  profile: ElevationProfile,
+  waypoints: LatLng[]
+): Promise<HistoryEntry> {
+  const entry = profileToEntry(profile, waypoints);
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_HISTORY, 'readwrite');
+    tx.oncomplete = () => {
+      db.close();
+      resolve(entry);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.objectStore(STORE_HISTORY).put(entry);
+  });
+}
+
+export async function listHistory(limit = 50): Promise<HistoryEntry[]> {
+  try {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_HISTORY, 'readonly');
+      const store = tx.objectStore(STORE_HISTORY);
+      const idx = store.index('updatedAt');
+      const req = idx.openCursor(null, 'prev');
+      const items: HistoryEntry[] = [];
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor && items.length < limit) {
+          items.push(cursor.value as HistoryEntry);
+          cursor.continue();
+        } else {
+          db.close();
+          resolve(items);
+        }
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error);
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function getHistoryEntry(id: string): Promise<HistoryEntry | null> {
+  try {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_HISTORY, 'readonly');
+      const req = tx.objectStore(STORE_HISTORY).get(id);
+      req.onsuccess = () => {
+        db.close();
+        resolve((req.result as HistoryEntry) || null);
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error);
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function renameHistoryEntry(id: string, name: string): Promise<void> {
+  const entry = await getHistoryEntry(id);
+  if (!entry) throw new Error('Perfil no encontrado');
+  entry.name = name.trim() || entry.name;
+  entry.updatedAt = new Date().toISOString();
+  entry.profile = { ...entry.profile, name: entry.name };
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_HISTORY, 'readwrite');
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.objectStore(STORE_HISTORY).put(entry);
+  });
+}
+
+export async function deleteHistoryEntry(id: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_HISTORY, 'readwrite');
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.objectStore(STORE_HISTORY).delete(id);
+  });
+}
+
+export async function duplicateHistoryEntry(id: string): Promise<HistoryEntry | null> {
+  const entry = await getHistoryEntry(id);
+  if (!entry) return null;
+  const now = new Date().toISOString();
+  const newId = `ep_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+  const copy: HistoryEntry = {
+    ...entry,
+    id: newId,
+    name: `${entry.name} (copia)`,
+    createdAt: now,
+    updatedAt: now,
+    profile: {
+      ...entry.profile,
+      id: newId,
+      name: `${entry.name} (copia)`,
+      createdAt: now,
+    },
+  };
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_HISTORY, 'readwrite');
+    tx.oncomplete = () => {
+      db.close();
+      resolve(copy);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.objectStore(STORE_HISTORY).put(copy);
+  });
+}
+
+/** Simple debounce helper */
+export function debounce<T extends (...args: never[]) => void>(fn: T, ms: number): T {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const wrapped = ((...args: Parameters<T>) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      fn(...args);
+    }, ms);
+  }) as T;
+  return wrapped;
+}

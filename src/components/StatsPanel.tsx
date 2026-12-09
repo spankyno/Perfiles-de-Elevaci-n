@@ -13,23 +13,31 @@ interface StatsPanelProps {
 }
 
 export const StatsPanel: React.FC<StatsPanelProps> = ({ activeProfile, unitSystem }) => {
-  const stats = activeProfile ? activeProfile.stats : {
-    totalDistance: 12.4,
-    elevationGain: 840,
-    elevationLoss: 320,
-    minElevation: 1250,
-    maxElevation: 2090,
-    avgElevation: 1670,
-    avgSlope: 6.8,
-    maxSlope: 24.5
-  };
+  const stats = activeProfile
+    ? activeProfile.stats
+    : {
+        totalDistance: 0,
+        elevationGain: 0,
+        elevationLoss: 0,
+        minElevation: 0,
+        maxElevation: 0,
+        avgElevation: 0,
+        startElevation: 0,
+        endElevation: 0,
+        avgSlope: 0,
+        maxSlope: 0,
+        minSlope: 0,
+        ascentPercent: 0,
+        descentPercent: 0,
+        flatPercent: 0,
+      };
 
   const distUnit = unitSystem === 'imperial' ? 'mi' : 'km';
   const distFactor = unitSystem === 'imperial' ? 0.621371 : 1;
   const eleUnit = unitSystem === 'imperial' ? 'ft' : 'm';
   const eleFactor = unitSystem === 'imperial' ? 3.28084 : 1;
 
-  const slopeDist = activeProfile ? activeProfile.slopeDistribution : { flat: 5.2, moderate: 5.6, steep: 1.6 };
+  const slopeDist = activeProfile ? activeProfile.slopeDistribution : { flat: 0, moderate: 0, steep: 0 };
 
   return (
     <div className="bg-white border-t border-slate-200 px-6 py-4 select-none shrink-0 shadow-xs">
@@ -128,14 +136,14 @@ export const StatsPanel: React.FC<StatsPanelProps> = ({ activeProfile, unitSyste
         <div className="font-semibold text-slate-700 whitespace-nowrap">Distribución de Pendientes:</div>
         <div className="flex-1 w-full max-w-2xl flex h-3 rounded-full overflow-hidden bg-slate-100 shadow-inner">
           <div
-            style={{ width: `${(slopeDist.flat / stats.totalDistance) * 100}%` }}
+            style={{ width: `${slopeDist.flat}%` }}
             className="bg-emerald-500 h-full"
-            title={`Llano (<5%): ${slopeDist.flat} ${distUnit}`}
+            title={`Llano (<5%): ${slopeDist.flat}%`}
           />
           <div
-            style={{ width: `${(slopeDist.moderate / stats.totalDistance) * 100}%` }}
+            style={{ width: `${slopeDist.moderate}%` }}
             className="bg-amber-500 h-full"
-            title={`Moderado (5-15%): ${slopeDist.moderate} ${distUnit}`}
+            title={`Moderado (5-15%): ${slopeDist.moderate}%`}
           />
           <div
             style={{ width: `${stats.totalDistance > 0 ? (slopeDist.steep / stats.totalDistance) * 100 : 0}%` }}

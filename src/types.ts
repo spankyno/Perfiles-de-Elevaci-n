@@ -13,10 +13,43 @@ export interface Waypoint extends LatLng {
 
 export interface ProfilePoint {
   distance: number; // km
-  elevation: number; // meters (or feet if converted)
+  elevation: number; // meters
   lat: number;
   lng: number;
   slope: number; // percentage
+}
+
+export interface ElevationResult {
+  lat: number;
+  lng: number;
+  elevation: number | null;
+  dataset?: string;
+}
+
+export interface ProviderMetadata {
+  id: string;
+  name: string;
+  model: string;
+  resolution: string;
+  coverage: string;
+  available: boolean;
+}
+
+export interface ProfileStats {
+  totalDistance: number; // km
+  elevationGain: number; // m
+  elevationLoss: number; // m
+  minElevation: number; // m
+  maxElevation: number; // m
+  avgElevation: number; // m
+  startElevation: number; // m
+  endElevation: number; // m
+  avgSlope: number; // %
+  maxSlope: number; // %
+  minSlope: number; // %
+  ascentPercent: number;
+  descentPercent: number;
+  flatPercent: number;
 }
 
 export interface ElevationProfile {
@@ -26,24 +59,25 @@ export interface ElevationProfile {
   destination: LatLng;
   waypoints: Waypoint[];
   points: ProfilePoint[];
-  stats: {
-    totalDistance: number; // km
-    elevationGain: number; // m
-    elevationLoss: number; // m
-    minElevation: number; // m
-    maxElevation: number; // m
-    avgElevation: number; // m
-    avgSlope: number; // %
-    maxSlope: number; // %
-  };
+  /** Optional smoothed copy (does not replace original points) */
+  smoothedPoints?: ProfilePoint[];
+  stats: ProfileStats;
   slopeDistribution: {
-    flat: number; // km or % (< 5%)
-    moderate: number; // 5% - 15%
-    steep: number; // > 15%
+    flat: number; // % of distance
+    moderate: number;
+    steep: number;
   };
   providerId: string;
+  providerName?: string;
+  modelName?: string;
+  modelResolution?: string;
+  sampleSeparationM?: number;
+  sampleCount?: number;
+  fromCache?: boolean;
+  responseMs?: number;
   quality: 'fast' | 'balanced' | 'precise' | 'custom';
   createdAt: string;
+  error?: string;
 }
 
 export interface DemProvider {
@@ -67,3 +101,13 @@ export interface AnalysisQualityConfig {
   showSamples: boolean;
   showAdvancedStats: boolean;
 }
+
+export type AppStatus =
+  | 'idle'
+  | 'loading'
+  | 'processing'
+  | 'completed'
+  | 'error'
+  | 'no_coverage'
+  | 'quota'
+  | 'unavailable';

@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { X, Upload, Download, FileText, Check, Database, Share2, Printer } from 'lucide-react';
 import { ElevationProfile } from '../types';
-import { exportToCsv, exportToGpx, exportToGeoJson } from '../services/elevationService';
+import { exportToCsv, exportToGpx, exportToGeoJson, exportToJson } from '../services/elevationService';
 
 interface ToolsModalProps {
   isOpen: boolean;
@@ -51,12 +51,17 @@ export const ToolsModal: React.FC<ToolsModalProps> = ({ isOpen, onClose, activeP
     handleDownloadFile(json, `${activeProfile.name.toLowerCase().replace(/\s+/g, '_')}.geojson`, 'application/json');
   };
 
+  const handleExportJson = () => {
+    if (!activeProfile) return;
+    const json = exportToJson(activeProfile);
+    handleDownloadFile(json, `${activeProfile.name.toLowerCase().replace(/\s+/g, '_')}_full.json`, 'application/json');
+  };
+
   const handleSimulatedImport = (type: string) => {
-    setImportStatus(`Archivo ${type} analizado e importado correctamente. Trazado geográfico cargado.`);
-    setTimeout(() => {
-      setImportStatus(null);
-      onClose();
-    }, 1800);
+    setImportStatus(
+      `Usa el control «Importar GPX / GeoJSON / KML» del panel lateral para cargar un archivo real (${type}).`
+    );
+    setTimeout(() => setImportStatus(null), 3500);
   };
 
   return (
@@ -148,14 +153,14 @@ export const ToolsModal: React.FC<ToolsModalProps> = ({ isOpen, onClose, activeP
                 </button>
 
                 <button
-                  onClick={() => alert('Generando informe técnico PDF con gráficos y metadatos DEM...')}
+                  onClick={handleExportJson}
                   disabled={!activeProfile}
                   className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 transition-all cursor-pointer disabled:opacity-50 text-left"
                 >
-                  <Printer className="w-5 h-5 text-rose-600 shrink-0" />
+                  <Database className="w-5 h-5 text-rose-600 shrink-0" />
                   <div>
-                    <div className="font-semibold text-slate-900">Informe PDF</div>
-                    <div className="text-slate-500 text-[11px]">Informe topográfico formal para impresión</div>
+                    <div className="font-semibold text-slate-900">Exportar JSON completo</div>
+                    <div className="text-slate-500 text-[11px]">Perfil, estadísticas y metadatos del proveedor</div>
                   </div>
                 </button>
               </div>
