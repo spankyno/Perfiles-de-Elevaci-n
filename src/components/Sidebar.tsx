@@ -1,0 +1,381 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState } from 'react';
+import {
+  MapPin,
+  Navigation,
+  ArrowRightLeft,
+  Plus,
+  Sliders,
+  Layers,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+  Compass,
+  Info,
+  Trash2,
+  PlusCircle
+} from 'lucide-react';
+import { ElevationProfile, DemProvider, AnalysisQualityConfig, LatLng, UnitSystem } from '../types';
+import { DEM_PROVIDERS, PRESET_ROUTES } from '../services/elevationService';
+
+interface SidebarProps {
+  waypoints: LatLng[];
+  setWaypoints: React.Dispatch<React.SetStateAction<LatLng[]>>;
+  selectedProviderId: string;
+  setSelectedProviderId: (id: string) => void;
+  qualityConfig: AnalysisQualityConfig;
+  setQualityConfig: React.Dispatch<React.SetStateAction<AnalysisQualityConfig>>;
+  onGenerateProfile: (routeName?: string) => void;
+  isCalculating: boolean;
+  unitSystem: UnitSystem;
+  activeProfile: ElevationProfile | null;
+  pickingMode: 'origin' | 'destination' | 'waypoint' | null;
+  setPickingMode: (mode: 'origin' | 'destination' | 'waypoint' | null) => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  waypoints,
+  setWaypoints,
+  selectedProviderId,
+  setSelectedProviderId,
+  qualityConfig,
+  setQualityConfig,
+  onGenerateProfile,
+  isCalculating,
+  unitSystem,
+  activeProfile,
+  pickingMode,
+  setPickingMode,
+}) => {
+  const [collapsedSections, setCollapsedSections] = useState({
+    definition: false,
+    provider: false,
+    quality: false,
+    options: false,
+  });
+
+  const [showCustomQuality, setShowCustomQuality] = useState(false);
+  const [selectedPresetIndex, setSelectedPresetIndex] = useState<number>(0);
+
+  const toggleSection = (key: keyof typeof collapsedSections) => {
+    setCollapsedSections(prev => ({ ...prev, [key]: !prev[key] }))
+  };
+
+  const handleSwap = () => {
+    if (waypoints.length < 2) return;
+    const reversed = [...waypoints].reverse();
+    setWaypoints(reversed);
+  };
+
+  const handlePresetSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const idx = Number(e.target.value);
+    setSelectedPresetIndex(idx);
+    const preset = PRESET_ROUTES[idx];
+    if (preset) {
+      setWaypoints([preset.origin, preset.destination]);
+    }
+  };
+
+  const handleRemoveWaypoint = (index: number) => {
+    if (waypoints.length <= 2) {
+      alert('El trazado requiere al menos un punto de origen y un punto de destino.');
+      return;
+    }
+    setWaypoints(waypoints.filter((_, i) => i !== index));
+  };
+
+  const currentProvider = DEM_PROVIDERS.find(p => p.id === selectedProviderId) || DEM_PROVIDERS[0];
+
+  return (
+    <aside className="w-full lg:w-96 bg-white border-r border-slate-200 flex flex-col h-full overflow-y-auto select-none shrink-0 shadow-xs">
+      {/* Header / Preset selector banner */}
+      <div className="p-4 border-b border-slate-100 bg-slate-50/50">
+        <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+          Rutas de Demostración GIS
+        </label>
+        <div className="flex gap-2">
+          <select
+            value={selectedPresetIndex}
+            onChange={handlePresetSelect}
+            className="w-full text-xs bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          >
+            {PRESET_ROUTES.map((route, i) => (
+              <option key={i} value={i}>
+                {route.name}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => {
+              const preset = PRESET_ROUTES[selectedPresetIndex];
+              setWaypoints([preset.origin, preset.destination]);
+              onGenerateProfile(preset.name);
+            }}
+            disabled={isCalculating}
+            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1 shadow-xs"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Cargar</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 space-y-4">
+        {/* 1. Definición del perfil (Múltiples puntos / carretera) */}
+        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <button
+            onClick={() => toggleSection('definition')}
+            className="w-full flex items-center justify-between p-3.5 bg-slate-50/80 hover:bg-slate-100/80 transition-colors text-left font-semibold text-slate-800 text-xs uppercase tracking-wider cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-blue-600" />
+              <span>1. Definición del Trazado ({waypoints.length} puntos)</span>
+            </div>
+            {collapsedSections.definition ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronUp className="w-4 h-4 text-slate-400" />}
+          </button>
+
+          {!collapsedSections.definition && (
+            <div className="p-4 space-y-3.5 border-t border-slate-100 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Puntos del Recorrido (Carretera / Track)</span>
+                <button
+                  onClick={() => setPickingMode(pickingMode === 'waypoint' ? null : 'waypoint')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs ${
+                    pickingMode === 'waypoint'
+                      ? 'bg-emerald-600 text-white animate-pulse'
+                      : 'bg-blue-600 hover:bg-blue-700 text-white'
+                  }`}
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>{pickingMode === 'waypoint' ? 'Modo (+) Activo (Haz clic en mapa)' : 'Agregar punto (+)'}</span>
+                </button>
+              </div>
+
+              {/* Waypoints list */}
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {waypoints.map((wp, index) => {
+                  const isStart = index === 0;
+                  const isEnd = index === waypoints.length - 1;
+                  const label = isStart ? 'Origen (Inicio)' : isEnd ? 'Destino (Fin)' : `Punto ${index}`;
+                  const badgeColor = isStart ? 'bg-emerald-100 text-emerald-800' : isEnd ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800';
+
+                  return (
+                    <div key={index} className="p-2.5 bg-slate-50 rounded-lg border border-slate-200/80 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${badgeColor} shrink-0`}>
+                          {index + 1}
+                        </span>
+                        <div className="truncate">
+                          <div className="font-medium text-slate-800 truncate">{label}</div>
+                          <div className="text-[10px] font-mono text-slate-500">
+                            {wp.lat.toFixed(4)}, {wp.lng.toFixed(4)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {waypoints.length > 2 && !isStart && !isEnd && (
+                        <button
+                          onClick={() => handleRemoveWaypoint(index)}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors cursor-pointer shrink-0"
+                          title="Eliminar punto"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Swap Button */}
+              <div className="flex justify-center pt-1">
+                <button
+                  onClick={handleSwap}
+                  className="flex items-center gap-1.5 px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-full font-medium transition-colors cursor-pointer border border-slate-200 shadow-2xs"
+                  title="Invertir sentido de la ruta"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5 text-slate-500 rotate-90" />
+                  <span>Invertir sentido del trazado</span>
+                </button>
+              </div>
+
+              {/* Distancia calculada */}
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-slate-600">
+                <span className="text-slate-500">Distancia acumulada estimada:</span>
+                <span className="font-semibold text-slate-900 font-mono">
+                  {activeProfile ? `${activeProfile.stats.totalDistance} km` : '14.8 km'}
+                </span>
+              </div>
+
+              {/* Botón principal Generar Perfil */}
+              <button
+                onClick={() => onGenerateProfile()}
+                disabled={isCalculating}
+                className="w-full mt-2 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {isCalculating ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Calculando modelo DEM...</span>
+                  </>
+                ) : (
+                  <>
+                    <Navigation className="w-4 h-4" />
+                    <span>Generar perfil topográfico</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 2. Fuente de elevación */}
+        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <button
+            onClick={() => toggleSection('provider')}
+            className="w-full flex items-center justify-between p-3.5 bg-slate-50/80 hover:bg-slate-100/80 transition-colors text-left font-semibold text-slate-800 text-xs uppercase tracking-wider cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-blue-600" />
+              <span>2. Fuente de elevación (DEM)</span>
+            </div>
+            {collapsedSections.provider ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronUp className="w-4 h-4 text-slate-400" />}
+          </button>
+
+          {!collapsedSections.provider && (
+            <div className="p-4 space-y-3 border-t border-slate-100 text-xs">
+              <div>
+                <label className="block text-slate-500 mb-1 font-medium">Proveedor de Modelos DEM</label>
+                <select
+                  value={selectedProviderId}
+                  onChange={e => setSelectedProviderId(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  {DEM_PROVIDERS.map(prov => (
+                    <option key={prov.id} value={prov.id}>
+                      {prov.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Provider Info Card */}
+              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/80 space-y-1.5">
+                <div className="flex items-center justify-between text-slate-700 font-medium">
+                  <span>{currentProvider.model}</span>
+                  <span className="flex items-center gap-1 text-emerald-600 text-[11px]">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {currentProvider.status}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-500 pt-1 border-t border-slate-200/50">
+                  <div>Resolución: <strong className="text-slate-700">{currentProvider.resolution}</strong></div>
+                  <div>Cobertura: <strong className="text-slate-700">{currentProvider.coverage}</strong></div>
+                  <div>Tipo: <strong className="text-slate-700">{currentProvider.type}</strong></div>
+                  <div>Latencia: <strong className="text-slate-700 font-mono">{currentProvider.latency}</strong></div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 3. Calidad del análisis */}
+        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <button
+            onClick={() => toggleSection('quality')}
+            className="w-full flex items-center justify-between p-3.5 bg-slate-50/80 hover:bg-slate-100/80 transition-colors text-left font-semibold text-slate-800 text-xs uppercase tracking-wider cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-blue-600" />
+              <span>3. Calidad del análisis</span>
+            </div>
+            {collapsedSections.quality ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronUp className="w-4 h-4 text-slate-400" />}
+          </button>
+
+          {!collapsedSections.quality && (
+            <div className="p-4 space-y-3 border-t border-slate-100 text-xs">
+              <div className="grid grid-cols-3 gap-2">
+                {(['fast', 'balanced', 'precise'] as const).map(mode => {
+                  const label = mode === 'fast' ? 'Rápido' : mode === 'balanced' ? 'Equilibrado' : 'Preciso';
+                  const isSelected = qualityConfig.mode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      onClick={() => setQualityConfig(prev => ({ ...prev, mode }))}
+                      className={`py-2 px-3 rounded-lg font-medium transition-all cursor-pointer text-center border ${
+                        isSelected
+                          ? 'bg-blue-50 border-blue-600 text-blue-700 shadow-2xs'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Discreet note */}
+              <div className="flex items-start gap-1.5 p-2.5 bg-amber-50/70 border border-amber-200/60 rounded-lg text-amber-800 text-[11px]">
+                <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>Nota: La separación entre muestras configurada no equivale a la resolución nativa del DEM seleccionado.</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 4. Opciones adicionales */}
+        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <button
+            onClick={() => toggleSection('options')}
+            className="w-full flex items-center justify-between p-3.5 bg-slate-50/80 hover:bg-slate-100/80 transition-colors text-left font-semibold text-slate-800 text-xs uppercase tracking-wider cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <Compass className="w-4 h-4 text-blue-600" />
+              <span>4. Opciones adicionales</span>
+            </div>
+            {collapsedSections.options ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronUp className="w-4 h-4 text-slate-400" />}
+          </button>
+
+          {!collapsedSections.options && (
+            <div className="p-4 space-y-2.5 border-t border-slate-100 text-xs">
+              <label className="flex items-center gap-2.5 cursor-pointer text-slate-700 hover:text-slate-900">
+                <input
+                  type="checkbox"
+                  checked={qualityConfig.smoothing}
+                  onChange={e => setQualityConfig(prev => ({ ...prev, smoothing: e.target.checked }))}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
+                />
+                <span>Suavizado del perfil (Filtro Savitzky-Golay)</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 cursor-pointer text-slate-700 hover:text-slate-900">
+                <input
+                  type="checkbox"
+                  checked={qualityConfig.showSlopes}
+                  onChange={e => setQualityConfig(prev => ({ ...prev, showSlopes: e.target.checked }))}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
+                />
+                <span>Mostrar pendientes en gráfico</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 cursor-pointer text-slate-700 hover:text-slate-900">
+                <input
+                  type="checkbox"
+                  checked={qualityConfig.showAdvancedStats}
+                  onChange={e => setQualityConfig(prev => ({ ...prev, showAdvancedStats: e.target.checked }))}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
+                />
+                <span>Mostrar estadísticas avanzadas y distribución</span>
+              </label>
+            </div>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+};

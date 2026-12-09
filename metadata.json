@@ -1,0 +1,6 @@
+{
+  "name": "Elevation Profile Studio",
+  "description": "Professional GIS web application for generating, visualizing, and analyzing topographic profiles from Digital Elevation Models (DEM).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
