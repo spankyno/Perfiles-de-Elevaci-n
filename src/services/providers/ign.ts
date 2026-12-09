@@ -1,7 +1,12 @@
 import { LatLng, ElevationResult, ProviderMetadata } from '../../types';
 import { DemAdapter, ProviderError } from './types';
+import { createRequestSignal, enqueueProviderRequest } from '../../lib/rateLimiter';
 
 const BASE = 'https://api-processes.idee.es/processes';
+
+function isAbortError(err: unknown, external?: AbortSignal): boolean {
+  return !!external?.aborted || (err instanceof Error && err.name === 'AbortError');
+}
 
 export class IgnMdt05Adapter implements DemAdapter {
   id = 'ign_mdt05';
@@ -17,29 +22,34 @@ export class IgnMdt05Adapter implements DemAdapter {
     };
   }
 
-  async checkAvailability(): Promise<boolean> {
+  async checkAvailability(signal?: AbortSignal): Promise<boolean> {
+    const req = createRequestSignal(8000, signal);
     try {
-      const res = await fetch(`${BASE}/getElevation?f=json`, {
-        signal: AbortSignal.timeout(8000),
-      });
+      const res = await enqueueProviderRequest(
+        this.id,
+        () => fetch(`${BASE}/getElevation?f=json`, { signal: req.signal }),
+        req.signal
+      );
       return res.ok;
     } catch {
       return false;
+    } finally {
+      req.cleanup();
     }
   }
 
-  async getElevation(lat: number, lng: number): Promise<number | null> {
-    const results = await this.getElevations([{ lat, lng }]);
+  async getElevation(lat: number, lng: number, signal?: AbortSignal): Promise<number | null> {
+    const results = await this.getElevations([{ lat, lng }], signal);
     return results[0]?.elevation ?? null;
   }
 
-  async getElevations(points: LatLng[]): Promise<ElevationResult[]> {
+  async getElevations(points: LatLng[], signal?: AbortSignal): Promise<ElevationResult[]> {
     if (points.length === 0) return [];
-    // Batch in reasonable sizes
     const BATCH = 50;
     const all: ElevationResult[] = [];
 
     for (let i = 0; i < points.length; i += BATCH) {
+      if (signal?.aborted) throw new ProviderError('Petición cancelada', 'aborted');
       const chunk = points.slice(i, i + BATCH);
       const features = chunk.map((p) => ({
         type: 'Feature',
@@ -51,26 +61,35 @@ export class IgnMdt05Adapter implements DemAdapter {
         features,
       });
 
+      const req = createRequestSignal(60000, signal);
       let res: Response;
       try {
-        res = await fetch(`${BASE}/getElevation/execution`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            inputs: {
-              geom,
-              formato: 'geojson',
-              crs: 4326,
-              withCoord: true,
-            },
-          }),
-          signal: AbortSignal.timeout(60000),
-        });
-      } catch {
+        res = await enqueueProviderRequest(
+          this.id,
+          () =>
+            fetch(`${BASE}/getElevation/execution`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: JSON.stringify({
+                inputs: {
+                  geom,
+                  formato: 'geojson',
+                  crs: 4326,
+                  withCoord: true,
+                },
+              }),
+              signal: req.signal,
+            }),
+          req.signal
+        );
+      } catch (err) {
+        if (isAbortError(err, signal)) throw new ProviderError('Petición cancelada', 'aborted');
         throw new ProviderError('IGN MDT05: timeout o error de red', 'timeout');
+      } finally {
+        req.cleanup();
       }
 
       if (!res.ok) {
@@ -117,9 +136,11 @@ export class IgnMdt05Adapter implements DemAdapter {
   /** Native elevationProfile process — preferred for line profiles in Spain */
   async getProfile(
     waypoints: LatLng[],
-    sampleSeparationMeters: number
+    sampleSeparationMeters: number,
+    signal?: AbortSignal
   ): Promise<{ points: ElevationResult[]; distances?: number[] } | null> {
     if (waypoints.length < 2) return null;
+    if (signal?.aborted) throw new ProviderError('Petición cancelada', 'aborted');
     const distance = Math.max(5, Math.min(5000, Math.round(sampleSeparationMeters)));
 
     const features = waypoints.map((p) => ({
@@ -132,28 +153,37 @@ export class IgnMdt05Adapter implements DemAdapter {
       features,
     });
 
+    const req = createRequestSignal(120000, signal);
     let res: Response;
     try {
-      res = await fetch(`${BASE}/elevationProfile/execution`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          inputs: {
-            geom,
-            formato: 'geojson',
-            crs: 4326,
-            distance,
-            withCoord: true,
-            withDistances: true,
-          },
-        }),
-        signal: AbortSignal.timeout(120000),
-      });
-    } catch {
+      res = await enqueueProviderRequest(
+        this.id,
+        () =>
+          fetch(`${BASE}/elevationProfile/execution`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              inputs: {
+                geom,
+                formato: 'geojson',
+                crs: 4326,
+                distance,
+                withCoord: true,
+                withDistances: true,
+              },
+            }),
+            signal: req.signal,
+          }),
+        req.signal
+      );
+    } catch (err) {
+      if (isAbortError(err, signal)) throw new ProviderError('Petición cancelada', 'aborted');
       throw new ProviderError('IGN elevationProfile: timeout', 'timeout');
+    } finally {
+      req.cleanup();
     }
 
     if (!res.ok) {

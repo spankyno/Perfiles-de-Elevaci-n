@@ -4,8 +4,8 @@
  */
 
 import React from 'react';
-import { Mountain, Layers, FileSpreadsheet, Settings, HelpCircle, Activity, Sun, Moon } from 'lucide-react';
-import { UnitSystem } from '../types';
+import { Mountain, Layers, FileSpreadsheet, Settings, HelpCircle, Activity, Sun, Moon, RefreshCw } from 'lucide-react';
+import { ProviderHealth, UnitSystem } from '../types';
 
 interface NavbarProps {
   unitSystem: UnitSystem;
@@ -16,6 +16,9 @@ interface NavbarProps {
   onOpenSettings: () => void;
   isDarkMode: boolean;
   onToggleTheme: () => void;
+  providerHealth?: Record<string, ProviderHealth>;
+  isCheckingHealth?: boolean;
+  onRefreshHealth?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -27,7 +30,31 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenSettings,
   isDarkMode,
   onToggleTheme,
+  providerHealth = {},
+  isCheckingHealth = false,
+  onRefreshHealth,
 }) => {
+  const publicIds = ['ign_mdt05', 'opentopodata', 'opentopodata_eudem', 'openelevation', 'free_elevation'];
+  const statuses = publicIds.map((id) => providerHealth[id]?.status || 'checking');
+  const activeCount = statuses.filter((s) => s === 'active').length;
+  const degradedCount = statuses.filter((s) => s === 'degraded').length;
+  const offlineCount = statuses.filter((s) => s === 'offline').length;
+
+  const badgeStyle = isCheckingHealth
+    ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-200/60 dark:border-sky-800 text-sky-700 dark:text-sky-300'
+    : activeCount === 0 && offlineCount === publicIds.length
+      ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200/60 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+      : degradedCount > 0 || offlineCount > 0
+        ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200/60 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+        : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200/60 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400';
+
+  const badgeText = isCheckingHealth
+    ? 'Comprobando DEM…'
+    : activeCount === 0 && offlineCount === publicIds.length
+      ? 'Sin conexión DEM'
+      : degradedCount > 0 || offlineCount > 0
+        ? `Servicio Parcial (${activeCount}/${publicIds.length})`
+        : `Servicio Activo (${activeCount}/${publicIds.length})`;
   return (
     <header className="flex items-center justify-between gap-8 px-6 py-3.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 select-none shrink-0 z-30 shadow-xs transition-colors">
       {/* Zone 1: Single text element wordmark */}
@@ -72,10 +99,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Zone 3: 1 primary action & utility controls */}
       <div className="flex items-center gap-3 shrink-0">
-        <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800 rounded-full text-xs font-medium text-emerald-700 dark:text-emerald-400">
-          <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 animate-pulse" />
-          <span>Servicio Activo</span>
-        </div>
+        <button
+          type="button"
+          onClick={onRefreshHealth}
+          title="Comprobar disponibilidad de proveedores DEM"
+          className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 border rounded-full text-xs font-medium cursor-pointer transition-colors ${badgeStyle}`}
+        >
+          {isCheckingHealth ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Activity className="w-3.5 h-3.5" />
+          )}
+          <span>{badgeText}</span>
+        </button>
 
         <button
           onClick={onToggleTheme}

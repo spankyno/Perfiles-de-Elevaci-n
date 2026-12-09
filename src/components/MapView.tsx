@@ -24,9 +24,11 @@ interface MapViewProps {
   activeProfile: ElevationProfile | null;
   interactionMode: MapInteractionMode;
   onAddPoint: (latLng: LatLng) => void;
-  onFinishDraw: () => void;
+  onFinishDraw: (fromDoubleClick?: boolean) => void;
   onUndoPoint: () => void;
   onCancelDraw: () => void;
+  /** Drag vertex in idle mode */
+  onMoveWaypoint?: (index: number, latLng: LatLng) => void;
   hoveredIndex: number | null;
   /** When true, map claims more vertical space (drawing) */
   expanded?: boolean;
@@ -40,6 +42,7 @@ export const MapView: React.FC<MapViewProps> = ({
   onFinishDraw,
   onUndoPoint,
   onCancelDraw,
+  onMoveWaypoint,
   hoveredIndex,
   expanded = false,
 }) => {
@@ -49,14 +52,17 @@ export const MapView: React.FC<MapViewProps> = ({
   const polylineRef = useRef<L.Polyline | null>(null);
   const hoverMarkerRef = useRef<L.CircleMarker | null>(null);
   const previewLineRef = useRef<L.Polyline | null>(null);
+  const skipNextFitBoundsRef = useRef(false);
 
   // Stable refs for event handlers (avoid stale closures)
   const onAddPointRef = useRef(onAddPoint);
   const onFinishDrawRef = useRef(onFinishDraw);
+  const onMoveWaypointRef = useRef(onMoveWaypoint);
   const interactionModeRef = useRef(interactionMode);
   const waypointsRef = useRef(waypoints);
   onAddPointRef.current = onAddPoint;
   onFinishDrawRef.current = onFinishDraw;
+  onMoveWaypointRef.current = onMoveWaypoint;
   interactionModeRef.current = interactionMode;
   waypointsRef.current = waypoints;
 
@@ -87,8 +93,8 @@ export const MapView: React.FC<MapViewProps> = ({
 
     map.on('mousemove', (e: L.LeafletMouseEvent) => {
       setCursorCoords({
-        lat: Math.round(e.latlng.lat * 1e5) / 1e5,
-        lng: Math.round(e.latlng.lng * 1e5) / 1e5,
+        lat: Math.round(e.latlng.lat * 1e6) / 1e6,
+        lng: Math.round(e.latlng.lng * 1e6) / 1e6,
       });
 
       // Rubber-band preview while drawing
@@ -101,9 +107,10 @@ export const MapView: React.FC<MapViewProps> = ({
         if (!previewLineRef.current) {
           previewLineRef.current = L.polyline(latlngs, {
             color: '#2563eb',
-            weight: 2,
-            opacity: 0.5,
+            weight: 1.5,
+            opacity: 0.6,
             dashArray: '4, 6',
+            interactive: false,
           }).addTo(map);
         } else {
           previewLineRef.current.setLatLngs(latlngs);
@@ -125,9 +132,7 @@ export const MapView: React.FC<MapViewProps> = ({
     map.on('dblclick', (e: L.LeafletMouseEvent) => {
       if (interactionModeRef.current !== 'draw') return;
       L.DomEvent.stop(e);
-      // Finish without adding an extra point (double-click already fired a click in some browsers;
-      // we rely on finish only)
-      onFinishDrawRef.current();
+      onFinishDrawRef.current(true);
     });
 
     // Fix size after mount
@@ -143,6 +148,17 @@ export const MapView: React.FC<MapViewProps> = ({
       previewLineRef.current = null;
     };
   }, []);
+
+  // Toggle precision crosshair class directly on Leaflet container while drawing
+  useEffect(() => {
+    const container = mapInstanceRef.current?.getContainer();
+    if (!container) return;
+    if (interactionMode === 'draw') {
+      container.classList.add('map-draw-mode');
+    } else {
+      container.classList.remove('map-draw-mode');
+    }
+  }, [interactionMode]);
 
   // Invalidate size when expanded / layout changes
   useEffect(() => {
@@ -190,24 +206,67 @@ export const MapView: React.FC<MapViewProps> = ({
 
     markersGroup.clearLayers();
 
+    const isDrawMode = interactionMode === 'draw';
+    if (!isDrawMode && previewLineRef.current) {
+      previewLineRef.current.remove();
+      previewLineRef.current = null;
+    }
+    const draggable = !isDrawMode && !!onMoveWaypointRef.current;
+
     waypoints.forEach((wp, index) => {
       const isStart = index === 0;
       const isEnd = index === waypoints.length - 1 && waypoints.length > 1;
-      const bgColor = isStart ? '#16a34a' : isEnd && interactionMode !== 'draw' ? '#dc2626' : '#2563eb';
-      const labelText = isStart ? 'A' : isEnd && interactionMode !== 'draw' ? 'B' : String(index + 1);
+      const bgColor = isStart ? '#16a34a' : isEnd && !isDrawMode ? '#dc2626' : '#2563eb';
+      const labelText = isStart ? 'A' : isEnd && !isDrawMode ? 'B' : String(index + 1);
 
-      const icon = L.divIcon({
-        className: 'custom-map-marker',
-        html: `<div style="background:${bgColor};width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:10px;font-weight:700;font-family:system-ui,sans-serif">${labelText}</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+      const icon = isDrawMode
+        ? L.divIcon({
+            className: 'custom-map-marker',
+            html: `<div style="background:${bgColor};width:10px;height:10px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);pointer-events:none"></div>`,
+            iconSize: [10, 10],
+            iconAnchor: [5, 5],
+          })
+        : L.divIcon({
+            className: 'custom-map-marker',
+            html: `<div style="background:${bgColor};width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:10px;font-weight:700;font-family:system-ui,sans-serif;cursor:${draggable ? 'grab' : 'pointer'}">${labelText}</div>`,
+            iconSize: [24, 24],
+            iconAnchor: [12, 12],
+          });
+
+      const marker = L.marker([wp.lat, wp.lng], {
+        icon,
+        zIndexOffset: 100 + index,
+        draggable,
+        interactive: !isDrawMode,
+        autoPan: true,
       });
-
-      L.marker([wp.lat, wp.lng], { icon, zIndexOffset: 100 + index })
-        .bindPopup(
-          `<b>${isStart ? 'Inicio' : isEnd && interactionMode !== 'draw' ? 'Fin' : `Punto ${index + 1}`}</b><br/>${wp.lat.toFixed(5)}, ${wp.lng.toFixed(5)}`
-        )
-        .addTo(markersGroup);
+      if (!isDrawMode) {
+        marker.bindPopup(
+          `<b>${isStart ? 'Inicio' : isEnd ? 'Fin' : `Punto ${index + 1}`}</b><br/>${wp.lat.toFixed(6)}, ${wp.lng.toFixed(6)}${draggable ? '<br/><i>Arrastra para mover</i>' : ''}`
+        );
+      }
+      if (draggable) {
+        marker.on('dragend', () => {
+          const ll = marker.getLatLng();
+          skipNextFitBoundsRef.current = true;
+          onMoveWaypointRef.current?.(index, {
+            lat: Math.round(ll.lat * 1e6) / 1e6,
+            lng: Math.round(ll.lng * 1e6) / 1e6,
+          });
+        });
+        // Live update polyline while dragging
+        marker.on('drag', () => {
+          const ll = marker.getLatLng();
+          if (polylineRef.current) {
+            const latlngs = polylineRef.current.getLatLngs() as L.LatLng[];
+            if (Array.isArray(latlngs) && latlngs[index]) {
+              latlngs[index] = ll;
+              polylineRef.current.setLatLngs(latlngs);
+            }
+          }
+        });
+      }
+      marker.addTo(markersGroup);
     });
 
     if (polylineRef.current) {
@@ -219,20 +278,26 @@ export const MapView: React.FC<MapViewProps> = ({
       const latlngs = waypoints.map((wp) => [wp.lat, wp.lng] as [number, number]);
       polylineRef.current = L.polyline(latlngs, {
         color: '#2563eb',
-        weight: 4,
+        weight: isDrawMode ? 2.5 : 4,
         opacity: 0.9,
-        dashArray: interactionMode === 'draw' ? '6, 6' : undefined,
+        dashArray: isDrawMode ? '6, 6' : undefined,
+        interactive: !isDrawMode,
       }).addTo(map);
     }
 
-    // During draw: only pan to last point (don't zoom-jump). Idle: fit bounds.
+    // During draw: keep the viewport still so nearby clicks stay exact; only pan if outside view.
     if (waypoints.length === 0) return;
 
-    if (interactionMode === 'draw') {
+    if (isDrawMode) {
       const last = waypoints[waypoints.length - 1];
       const z = map.getZoom();
-      if (z < 11) map.setView([last.lat, last.lng], 12, { animate: true });
-      else map.panTo([last.lat, last.lng], { animate: true });
+      if (z < 11) {
+        map.setView([last.lat, last.lng], 12, { animate: true });
+      } else if (!map.getBounds().pad(-0.08).contains([last.lat, last.lng])) {
+        map.panTo([last.lat, last.lng], { animate: true });
+      }
+    } else if (skipNextFitBoundsRef.current) {
+      skipNextFitBoundsRef.current = false;
     } else if (waypoints.length >= 2 && polylineRef.current) {
       map.fitBounds(polylineRef.current.getBounds(), { padding: [48, 48], maxZoom: 14 });
     } else if (waypoints.length === 1) {
@@ -270,7 +335,7 @@ export const MapView: React.FC<MapViewProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        onFinishDraw();
+        onFinishDraw(false);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         onCancelDraw();
@@ -316,7 +381,7 @@ export const MapView: React.FC<MapViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={onFinishDraw}
+              onClick={() => onFinishDraw(false)}
               disabled={!canFinish}
               className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md disabled:opacity-40 cursor-pointer"
             >

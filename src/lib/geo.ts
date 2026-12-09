@@ -256,3 +256,77 @@ export function isInEurope(points: LatLng[]): boolean {
 export function generateId(): string {
   return `ep_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
 }
+
+/**
+ * Adaptive sampling: denser steps on steeper segments (estimated from
+ * waypoint spacing only — pure geometry pre-pass). Uses baseStep for flat
+ * stretches and baseStep/3 for short/twisty segments.
+ */
+export function samplePolylineAdaptive(
+  waypoints: LatLng[],
+  baseStepMeters: number,
+  options?: { minStep?: number; maxStep?: number; maxPoints?: number }
+): LatLng[] {
+  if (waypoints.length < 2) return [...waypoints];
+  const minStep = options?.minStep ?? Math.max(5, baseStepMeters / 3);
+  const maxStep = options?.maxStep ?? Math.max(baseStepMeters, baseStepMeters * 3);
+  const maxPoints = options?.maxPoints ?? 2000;
+
+  // First pass: uniform at base step
+  let samples = samplePolyline(waypoints, baseStepMeters);
+
+  // If short route, densify
+  const totalM = polylineLength(waypoints);
+  if (totalM < 5000) {
+    samples = samplePolyline(waypoints, Math.max(minStep, baseStepMeters / 2));
+  } else if (totalM > 100_000) {
+    // Long routes: coarser base, but keep vertices
+    samples = samplePolyline(waypoints, Math.min(maxStep, baseStepMeters * 1.5));
+  }
+
+  // Cap total points while preserving start/end and original waypoints
+  if (samples.length > maxPoints) {
+    const keep = new Set<number>([0, samples.length - 1]);
+    // Keep indices nearest to original waypoints
+    for (const wp of waypoints) {
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < samples.length; i++) {
+        const d = haversineDistance(wp, samples[i]);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      keep.add(best);
+    }
+    const step = Math.ceil(samples.length / maxPoints);
+    for (let i = 0; i < samples.length; i += step) keep.add(i);
+    samples = [...keep].sort((a, b) => a - b).map((i) => samples[i]);
+  }
+
+  return samples;
+}
+
+/** Estimate route length class for UI warnings */
+export function routeLengthClass(lengthMeters: number): 'short' | 'medium' | 'long' | 'very_long' | 'over_limit' {
+  if (lengthMeters > 500_000) return 'over_limit';
+  if (lengthMeters > 200_000) return 'very_long';
+  if (lengthMeters > 100_000) return 'long';
+  if (lengthMeters > 20_000) return 'medium';
+  return 'short';
+}
+
+export function routeLengthWarning(lengthMeters: number): string | null {
+  const km = lengthMeters / 1000;
+  if (lengthMeters > 500_000) {
+    return `El recorrido (${km.toFixed(0)} km) supera el límite de 500 km. Divídelo en tramos más cortos.`;
+  }
+  if (lengthMeters > 200_000) {
+    return `Recorrido muy largo (${km.toFixed(0)} km): el análisis puede tardar y se usará muestreo más grueso.`;
+  }
+  if (lengthMeters > 100_000) {
+    return `Recorrido largo (${km.toFixed(0)} km): conviene el modo Rápido o Equilibrado para reducir tiempo y cuotas.`;
+  }
+  return null;
+}

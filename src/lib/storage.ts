@@ -11,7 +11,7 @@ import type {
 
 const SETTINGS_KEY = 'eps.settings.v1';
 const DB_NAME = 'elevation-profile-studio';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_HISTORY = 'profiles';
 
 export interface AppSettings {
@@ -98,6 +98,12 @@ function openDb(): Promise<IDBDatabase> {
         const store = db.createObjectStore(STORE_HISTORY, { keyPath: 'id' });
         store.createIndex('updatedAt', 'updatedAt', { unique: false });
         store.createIndex('name', 'name', { unique: false });
+      }
+      // Elevation sample cache (shared with elevationCache.ts)
+      if (!db.objectStoreNames.contains('elevations')) {
+        const elev = db.createObjectStore('elevations', { keyPath: 'key' });
+        elev.createIndex('dataset', 'dataset', { unique: false });
+        elev.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
     };
   });

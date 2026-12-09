@@ -18,9 +18,18 @@ import {
   Compass,
   Info,
   Trash2,
-  PlusCircle
+  PlusCircle,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
-import { ElevationProfile, DemProvider, AnalysisQualityConfig, LatLng, UnitSystem } from '../types';
+import {
+  ElevationProfile,
+  DemProvider,
+  AnalysisQualityConfig,
+  LatLng,
+  UnitSystem,
+  ProviderHealth,
+} from '../types';
 import { DEM_PROVIDERS, PRESET_ROUTES } from '../services/elevationService';
 
 interface SidebarProps {
@@ -38,6 +47,9 @@ interface SidebarProps {
   onNewTrace?: () => void;
   isDrawing?: boolean;
   onFinishDraw?: () => void;
+  providerHealth?: Record<string, ProviderHealth>;
+  isCheckingHealth?: boolean;
+  onRefreshHealth?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -55,6 +67,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNewTrace,
   isDrawing = false,
   onFinishDraw,
+  providerHealth = {},
+  isCheckingHealth = false,
+  onRefreshHealth,
 }) => {
   const [collapsedSections, setCollapsedSections] = useState({
     definition: false,
@@ -90,6 +105,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const currentProvider = DEM_PROVIDERS.find(p => p.id === selectedProviderId) || DEM_PROVIDERS[0];
+  const currentHealth = selectedProviderId === 'auto' ? undefined : providerHealth[selectedProviderId];
+  const isSelectedOffline = currentHealth?.status === 'offline';
+  const resolvedStatus = currentHealth?.status ?? currentProvider.status;
+  const statusColor =
+    resolvedStatus === 'active'
+      ? 'text-emerald-600'
+      : resolvedStatus === 'degraded'
+        ? 'text-amber-600'
+        : resolvedStatus === 'checking'
+          ? 'text-sky-600'
+          : 'text-rose-600';
+  const statusText =
+    resolvedStatus === 'active'
+      ? 'activo'
+      : resolvedStatus === 'degraded'
+        ? 'degradado'
+        : resolvedStatus === 'checking'
+          ? 'comprobando…'
+          : 'offline';
 
   return (
     <aside className="w-full lg:w-96 bg-white border-r border-slate-200 flex flex-col h-full overflow-y-auto select-none shrink-0 shadow-xs">
@@ -268,7 +302,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {/* Botón principal Generar Perfil */}
               <button
                 onClick={() => onGenerateProfile()}
-                disabled={isCalculating}
+                disabled={isCalculating || isSelectedOffline}
                 className="w-full mt-2 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {isCalculating ? (
@@ -303,34 +337,83 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!collapsedSections.provider && (
             <div className="p-4 space-y-3 border-t border-slate-100 text-xs">
               <div>
-                <label className="block text-slate-500 mb-1 font-medium">Proveedor de Modelos DEM</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-slate-500 font-medium">Proveedor de Modelos DEM</label>
+                  {onRefreshHealth && (
+                    <button
+                      type="button"
+                      onClick={onRefreshHealth}
+                      disabled={isCheckingHealth}
+                      className="flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer disabled:opacity-50"
+                      title="Comprobar estado de proveedores"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isCheckingHealth ? 'animate-spin' : ''}`} />
+                      <span>Comprobar</span>
+                    </button>
+                  )}
+                </div>
                 <select
                   value={selectedProviderId}
                   onChange={e => setSelectedProviderId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
                 >
-                  {DEM_PROVIDERS.map(prov => (
-                    <option key={prov.id} value={prov.id}>
-                      {prov.name}
-                    </option>
-                  ))}
+                  {DEM_PROVIDERS.map(prov => {
+                    const h = prov.id === 'auto' ? undefined : providerHealth[prov.id];
+                    const offline = h?.status === 'offline';
+                    const suffix = offline
+                      ? prov.requiresServerKey
+                        ? ' (sin clave servidor)'
+                        : ' (offline)'
+                      : h?.status === 'degraded'
+                        ? ' (lento)'
+                        : '';
+                    return (
+                      <option key={prov.id} value={prov.id} disabled={offline}>
+                        {prov.name}{suffix}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
+              {isSelectedOffline && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-[11px] space-y-1.5">
+                  <div className="flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      Este proveedor está marcado como <strong>offline</strong>
+                      {currentHealth?.reason ? ` (${currentHealth.reason})` : ''}.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProviderId('auto')}
+                    className="px-2.5 py-1 bg-white border border-rose-200 rounded text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    Cambiar a Automático
+                  </button>
+                </div>
+              )}
+
               {/* Provider Info Card */}
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/80 space-y-1.5">
-                <div className="flex items-center justify-between text-slate-700 font-medium">
-                  <span>{currentProvider.model}</span>
-                  <span className="flex items-center gap-1 text-emerald-600 text-[11px]">
+                <div className="flex items-center justify-between text-slate-700 font-medium gap-2">
+                  <span className="truncate">{currentProvider.model}</span>
+                  <span className={`flex items-center gap-1 ${statusColor} text-[11px] shrink-0`}>
                     <CheckCircle2 className="w-3 h-3" />
-                    {currentProvider.status}
+                    {statusText}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-500 pt-1 border-t border-slate-200/50">
                   <div>Resolución: <strong className="text-slate-700">{currentProvider.resolution}</strong></div>
                   <div>Cobertura: <strong className="text-slate-700">{currentProvider.coverage}</strong></div>
                   <div>Tipo: <strong className="text-slate-700">{currentProvider.type}</strong></div>
-                  <div>Latencia: <strong className="text-slate-700 font-mono">{currentProvider.latency}</strong></div>
+                  <div>
+                    Latencia:{' '}
+                    <strong className="text-slate-700 font-mono">
+                      {currentHealth?.latencyMs != null ? `${currentHealth.latencyMs} ms` : currentProvider.latency}
+                    </strong>
+                  </div>
                 </div>
               </div>
             </div>
@@ -403,7 +486,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onChange={e => setQualityConfig(prev => ({ ...prev, smoothing: e.target.checked }))}
                   className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
                 />
-                <span>Suavizado del perfil (Filtro Savitzky-Golay)</span>
+                <span>Suavizado del perfil (Filtro de media móvil)</span>
               </label>
 
               <label className="flex items-center gap-2.5 cursor-pointer text-slate-700 hover:text-slate-900">

@@ -9,13 +9,14 @@ import {
   DEM_PROVIDERS,
   compareProviders,
 } from '../services/elevationService';
-import { AnalysisQualityConfig, ElevationProfile, LatLng } from '../types';
+import { AnalysisQualityConfig, ElevationProfile, LatLng, ProviderHealth } from '../types';
 
 interface DemComparisonModalProps {
   isOpen: boolean;
   onClose: () => void;
   waypoints?: LatLng[];
   qualityConfig?: AnalysisQualityConfig;
+  providerHealth?: Record<string, ProviderHealth>;
 }
 
 export const DemComparisonModal: React.FC<DemComparisonModalProps> = ({
@@ -23,6 +24,7 @@ export const DemComparisonModal: React.FC<DemComparisonModalProps> = ({
   onClose,
   waypoints = [],
   qualityConfig,
+  providerHealth = {},
 }) => {
   const [selected, setSelected] = useState<string[]>(['opentopodata', 'openelevation']);
   const [running, setRunning] = useState(false);
@@ -38,12 +40,13 @@ export const DemComparisonModal: React.FC<DemComparisonModalProps> = ({
   };
 
   const runComparison = async () => {
+    const activeSelected = selected.filter((id) => providerHealth[id]?.status !== 'offline');
     if (waypoints.length < 2) {
       setError('Define un trazado con al menos 2 puntos antes de comparar.');
       return;
     }
-    if (selected.length < 1) {
-      setError('Selecciona al menos un proveedor.');
+    if (activeSelected.length < 1) {
+      setError('Selecciona al menos un proveedor activo.');
       return;
     }
     setRunning(true);
@@ -60,7 +63,7 @@ export const DemComparisonModal: React.FC<DemComparisonModalProps> = ({
         showSamples: false,
         showAdvancedStats: true,
       };
-      const profiles = await compareProviders(waypoints, selected, cfg);
+      const profiles = await compareProviders(waypoints, activeSelected, cfg);
       setResults(profiles);
       if (profiles.length === 0) {
         setError('Ningún proveedor devolvió datos para este recorrido.');
@@ -95,32 +98,55 @@ export const DemComparisonModal: React.FC<DemComparisonModalProps> = ({
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {DEM_PROVIDERS.filter((p) => p.id !== 'auto').map((provider) => (
-              <label
-                key={provider.id}
-                className={`p-3 rounded-xl border cursor-pointer transition-colors ${
-                  selected.includes(provider.id)
-                    ? 'border-blue-500 bg-blue-50/50'
-                    : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-start gap-2">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={selected.includes(provider.id)}
-                    onChange={() => toggle(provider.id)}
-                  />
-                  <div className="text-xs space-y-0.5 min-w-0">
-                    <div className="font-semibold text-slate-900">{provider.name}</div>
-                    <div className="text-slate-500">
-                      {provider.model} · {provider.resolution}
+            {DEM_PROVIDERS.filter((p) => p.id !== 'auto').map((provider) => {
+              const health = providerHealth[provider.id];
+              const isOffline = health?.status === 'offline';
+              const isChecked = !isOffline && selected.includes(provider.id);
+              return (
+                <label
+                  key={provider.id}
+                  className={`p-3 rounded-xl border transition-colors ${
+                    isOffline
+                      ? 'border-slate-200 bg-slate-100/80 opacity-60 cursor-not-allowed'
+                      : isChecked
+                        ? 'border-blue-500 bg-blue-50/50 cursor-pointer'
+                        : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 cursor-pointer'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      disabled={isOffline}
+                      checked={isChecked}
+                      onChange={() => !isOffline && toggle(provider.id)}
+                    />
+                    <div className="text-xs space-y-0.5 min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 truncate">{provider.name}</span>
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
+                            isOffline
+                              ? 'bg-rose-100 text-rose-700'
+                              : health?.status === 'degraded'
+                                ? 'bg-amber-100 text-amber-700'
+                                : 'bg-emerald-100 text-emerald-700'
+                          }`}
+                        >
+                          {isOffline ? 'offline' : health?.status === 'degraded' ? 'lento' : 'activo'}
+                        </span>
+                      </div>
+                      <div className="text-slate-500">
+                        {provider.model} · {provider.resolution}
+                      </div>
+                      <div className="text-slate-400">
+                        {isOffline && health?.reason ? health.reason : provider.coverage}
+                      </div>
                     </div>
-                    <div className="text-slate-400">{provider.coverage}</div>
                   </div>
-                </div>
-              </label>
-            ))}
+                </label>
+              );
+            })}
           </div>
 
           <button

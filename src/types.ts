@@ -74,10 +74,25 @@ export interface ElevationProfile {
   sampleSeparationM?: number;
   sampleCount?: number;
   fromCache?: boolean;
+  cacheHits?: number;
+  cacheMisses?: number;
+  apiRequests?: number;
+  viaProxy?: boolean;
   responseMs?: number;
   quality: 'fast' | 'balanced' | 'precise' | 'custom';
   createdAt: string;
   error?: string;
+}
+
+export type ProviderStatus = 'active' | 'degraded' | 'offline' | 'checking';
+
+export interface ProviderHealth {
+  id: string;
+  status: ProviderStatus;
+  latencyMs?: number;
+  checkedAt?: string;
+  reason?: string;
+  configured?: boolean;
 }
 
 export interface DemProvider {
@@ -86,9 +101,10 @@ export interface DemProvider {
   model: string;
   resolution: string;
   coverage: string;
-  status: 'active' | 'degraded' | 'offline';
+  status: ProviderStatus;
   type: string;
   latency: string;
+  requiresServerKey?: boolean;
 }
 
 export interface AnalysisQualityConfig {

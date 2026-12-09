@@ -18,7 +18,7 @@ Conserva la interfaz original (React + TypeScript + Vite + Tailwind + Leaflet + 
 - Gráfico ECharts sincronizado con el mapa
 - Mapa Leaflet (OSM / OpenTopoMap)
 - Importación GPX, GeoJSON, KML
-- Exportación CSV, GPX, GeoJSON, JSON completo
+- Exportación CSV, GPX, GeoJSON, JSON completo, Excel (`.xlsx`) y PNG del gráfico
 - Comparador multi-DEM
 - Sin registro obligatorio y sin APIs de pago
 
@@ -52,9 +52,17 @@ Salida en `dist/`.
 2. **Build command:** `npm run build`
 3. **Build output directory:** `dist`
 4. Framework preset: Vite (opcional)
-5. Las Functions en `functions/api/[[path]].ts` se despliegan automáticamente si usas Pages Functions.
+5. Las Functions en `functions/api/[[path]].ts` se despliegan automáticamente en `/api/elevation`, `/api/profile` y `/api/health`.
 
-No se requieren variables de entorno para el funcionamiento básico (proveedores públicos sin API key).
+### Secretos y variables de servidor (opcional)
+
+La aplicación **funciona sin ninguna API key** utilizando proveedores públicos gratuitos (IGN MDT05, Open Topo Data, Open-Elevation y Free Elevation API).
+
+Si deseas habilitar **OpenTopography (COP30)** a través del proxy `/api/elevation`:
+
+1. En el panel de **Cloudflare Pages → Settings → Environment variables** (o mediante `wrangler pages secret put OPEN_TOPOGRAPHY_API_KEY`), define el secreto `OPEN_TOPOGRAPHY_API_KEY`.
+2. Opcionalmente, configura `ALLOWED_ORIGINS` (lista separada por comas, p. ej. `https://tu-dominio.pages.dev`) si llamas a `/api/*` desde otro origen permitido.
+3. **Nunca** uses el prefijo `VITE_` ni guardes claves en `src/` o en el navegador: el Worker inyecta la clave únicamente en las peticiones salientes del servidor.
 
 ## Arquitectura
 
@@ -62,11 +70,15 @@ No se requieren variables de entorno para el funcionamiento básico (proveedores
 src/
   components/     # UI (MapView, ElevationChart, Sidebar, modals…)
   services/
-    elevationService.ts   # Motor de perfiles, auto-selección, export/import
+    elevationService.ts   # Motor de perfiles, auto-selección, health-check, export/import
+    proxyClient.ts        # Cliente same-origin (/api/elevation, /api/profile, /api/health)
     providers/            # Adaptadores DEM (DemAdapter)
-  lib/geo.ts              # Haversine, muestreo, stats, smoothing
+  lib/
+    geo.ts                # Haversine, muestreo adaptativo, stats, smoothing
+    elevationCache.ts     # Caché IndexedDB por punto (TTL 30 días)
+    rateLimiter.ts        # Cola y rate-limit centralizados por proveedor
   App.tsx                 # Estado global y orquestación
-functions/api/            # Cloudflare Pages Function (proxy opcional)
+functions/api/            # Cloudflare Pages Function (proxy seguro + inyección de API keys)
 ```
 
 Cada proveedor implementa:
@@ -94,4 +106,4 @@ Datos de elevación: sujetos a las condiciones de cada proveedor (IGN, OpenTopog
 
 ## Hoja de ruta
 
-Ver [ROADMAP.md](./ROADMAP.md). La **Fase 1** (ajustes, historial IndexedDB, debounce, errores accionables y metadatos de análisis) está implementada.
+Ver [ROADMAP.md](./ROADMAP.md). Las **Fases 1, 2, 3 y 4** están implementadas (persistencia, historial, visualización, exportación PNG/XLSX/CSV/GPX/GeoJSON, caché IndexedDB, cola/rate-limit, proxy Worker con protección de claves y health-checks; exportación PDF descartada).

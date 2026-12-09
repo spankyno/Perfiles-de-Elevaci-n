@@ -1,1 +1,13 @@
 @import "tailwindcss";
+
+/* Precision (+) crosshair cursor on the Leaflet map while drawing points */
+.leaflet-container.map-draw-mode,
+.leaflet-container.map-draw-mode .leaflet-grab,
+.leaflet-container.map-draw-mode .leaflet-dragging,
+.leaflet-container.map-draw-mode .leaflet-interactive {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='25' height='25' viewBox='0 0 25 25'%3E%3Cpath d='M12.5 1v8M12.5 16v8M1 12.5h8M16 12.5h8' stroke='%23ffffff' stroke-width='3' stroke-linecap='square'/%3E%3Cpath d='M12.5 1v8M12.5 16v8M1 12.5h8M16 12.5h8' stroke='%230f172a' stroke-width='1.5' stroke-linecap='square'/%3E%3Ccircle cx='12.5' cy='12.5' r='1.2' fill='%232563eb' stroke='%23ffffff' stroke-width='0.6'/%3E%3C/svg%3E") 12 12, crosshair !important;
+}
+
+.leaflet-container.map-draw-mode .custom-map-marker {
+  pointer-events: none !important;
+}

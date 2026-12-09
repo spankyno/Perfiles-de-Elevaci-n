@@ -1,5 +1,6 @@
 import { LatLng, ElevationResult, ProviderMetadata } from '../../types';
 import { DemAdapter, ProviderError } from './types';
+import { createRequestSignal, enqueueProviderRequest } from '../../lib/rateLimiter';
 
 const BASE = 'https://api.open-elevation.com/api/v1/lookup';
 
@@ -17,40 +18,55 @@ export class OpenElevationAdapter implements DemAdapter {
     };
   }
 
-  async checkAvailability(): Promise<boolean> {
+  async checkAvailability(signal?: AbortSignal): Promise<boolean> {
+    const req = createRequestSignal(8000, signal);
     try {
-      const res = await fetch(
-        `${BASE}?locations=0,0`,
-        { signal: AbortSignal.timeout(8000) }
+      const res = await enqueueProviderRequest(
+        this.id,
+        () => fetch(`${BASE}?locations=0,0`, { signal: req.signal }),
+        req.signal
       );
       return res.ok;
     } catch {
       return false;
+    } finally {
+      req.cleanup();
     }
   }
 
-  async getElevation(lat: number, lng: number): Promise<number | null> {
-    const results = await this.getElevations([{ lat, lng }]);
+  async getElevation(lat: number, lng: number, signal?: AbortSignal): Promise<number | null> {
+    const results = await this.getElevations([{ lat, lng }], signal);
     return results[0]?.elevation ?? null;
   }
 
-  async getElevations(points: LatLng[]): Promise<ElevationResult[]> {
+  async getElevations(points: LatLng[], signal?: AbortSignal): Promise<ElevationResult[]> {
     if (points.length === 0) return [];
-    // Prefer POST for batches
+    if (signal?.aborted) throw new ProviderError('Petición cancelada', 'aborted');
     const body = {
       locations: points.map((p) => ({ latitude: p.lat, longitude: p.lng })),
     };
 
+    const req = createRequestSignal(45000, signal);
     let res: Response;
     try {
-      res = await fetch(BASE, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(45000),
-      });
-    } catch {
+      res = await enqueueProviderRequest(
+        this.id,
+        () =>
+          fetch(BASE, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(body),
+            signal: req.signal,
+          }),
+        req.signal
+      );
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw new ProviderError('Petición cancelada', 'aborted');
+      }
       throw new ProviderError('Open-Elevation: timeout o error de red', 'timeout');
+    } finally {
+      req.cleanup();
     }
 
     if (res.status === 429) {

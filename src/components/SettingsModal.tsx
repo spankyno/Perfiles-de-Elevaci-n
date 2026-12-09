@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
-import { X, Settings, Sliders } from 'lucide-react';
+import React, { useEffect, useState, useCallback } from 'react';
+import { X, Settings, Trash2, ShieldCheck, RefreshCw } from 'lucide-react';
 import { UnitSystem } from '../types';
+import { clearElevationCache, elevationCacheCount } from '../lib/elevationCache';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -20,7 +21,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   unitSystem,
   onToggleUnits,
 }) => {
+  const [cacheCount, setCacheCount] = useState<number | null>(null);
+  const [clearing, setClearing] = useState(false);
+
+  const loadCacheCount = useCallback(async () => {
+    const count = await elevationCacheCount();
+    setCacheCount(count);
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) void loadCacheCount();
+  }, [isOpen, loadCacheCount]);
+
   if (!isOpen) return null;
+
+  const handleClearCache = async () => {
+    setClearing(true);
+    try {
+      await clearElevationCache();
+      await loadCacheCount();
+    } finally {
+      setClearing(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 select-none">
@@ -71,11 +94,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-100">
-            <label className="block font-semibold text-slate-800 mb-2">Caché y Almacenamiento DEM</label>
-            <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200">
-              <span className="text-slate-600">Almacenar teselas DEM en caché local</span>
-              <span className="font-mono text-emerald-600 font-medium">Activo (14.2 MB)</span>
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <label className="block font-semibold text-slate-800">Caché y Almacenamiento DEM (IndexedDB)</label>
+            <div className="flex items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200">
+              <div className="min-w-0">
+                <div className="text-slate-700 font-medium">Muestras en caché local</div>
+                <div className="text-[11px] text-slate-500 font-mono">
+                  {cacheCount === null
+                    ? 'Calculando…'
+                    : `${cacheCount.toLocaleString()} puntos · TTL 30 días`}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void loadCacheCount()}
+                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  title="Actualizar contador"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleClearCache()}
+                  disabled={clearing || !cacheCount}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {clearing ? 'Vaciando…' : 'Vaciar'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2 p-3 bg-emerald-50/70 rounded-xl border border-emerald-200/70 text-emerald-900 text-[11px]">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>
+                Las claves de API privadas (como OpenTopography) nunca se guardan ni se exponen en el
+                navegador: se inyectan únicamente en el Worker del servidor (<code>/api/elevation</code>).
+              </span>
             </div>
           </div>
         </div>

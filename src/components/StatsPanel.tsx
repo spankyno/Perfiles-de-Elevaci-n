@@ -4,43 +4,66 @@
  */
 
 import React from 'react';
-import { ElevationProfile, UnitSystem } from '../types';
+import { ElevationProfile, UnitSystem, ProfileStats } from '../types';
 import { Ruler, TrendingUp, TrendingDown, Mountain, Activity, BarChart3 } from 'lucide-react';
 
 interface StatsPanelProps {
   activeProfile: ElevationProfile | null;
   unitSystem: UnitSystem;
+  /** When set, shows stats for a selected chart range instead of full profile */
+  rangeStats?: ProfileStats | null;
+  rangeSlopeDistribution?: { flat: number; moderate: number; steep: number } | null;
+  rangeLabel?: string | null;
 }
 
-export const StatsPanel: React.FC<StatsPanelProps> = ({ activeProfile, unitSystem }) => {
-  const stats = activeProfile
-    ? activeProfile.stats
-    : {
-        totalDistance: 0,
-        elevationGain: 0,
-        elevationLoss: 0,
-        minElevation: 0,
-        maxElevation: 0,
-        avgElevation: 0,
-        startElevation: 0,
-        endElevation: 0,
-        avgSlope: 0,
-        maxSlope: 0,
-        minSlope: 0,
-        ascentPercent: 0,
-        descentPercent: 0,
-        flatPercent: 0,
-      };
+export const StatsPanel: React.FC<StatsPanelProps> = ({
+  activeProfile,
+  unitSystem,
+  rangeStats = null,
+  rangeSlopeDistribution = null,
+  rangeLabel = null,
+}) => {
+  const empty = {
+    totalDistance: 0,
+    elevationGain: 0,
+    elevationLoss: 0,
+    minElevation: 0,
+    maxElevation: 0,
+    avgElevation: 0,
+    startElevation: 0,
+    endElevation: 0,
+    avgSlope: 0,
+    maxSlope: 0,
+    minSlope: 0,
+    ascentPercent: 0,
+    descentPercent: 0,
+    flatPercent: 0,
+  };
+  const stats: ProfileStats = rangeStats
+    ? { ...empty, ...rangeStats }
+    : activeProfile
+      ? activeProfile.stats
+      : empty;
+  const isRange = !!rangeStats;
 
   const distUnit = unitSystem === 'imperial' ? 'mi' : 'km';
   const distFactor = unitSystem === 'imperial' ? 0.621371 : 1;
   const eleUnit = unitSystem === 'imperial' ? 'ft' : 'm';
   const eleFactor = unitSystem === 'imperial' ? 3.28084 : 1;
 
-  const slopeDist = activeProfile ? activeProfile.slopeDistribution : { flat: 0, moderate: 0, steep: 0 };
+  const slopeDist = isRange && rangeSlopeDistribution
+    ? rangeSlopeDistribution
+    : activeProfile
+      ? activeProfile.slopeDistribution
+      : { flat: 0, moderate: 0, steep: 0 };
 
   return (
-    <div className="bg-white border-t border-slate-200 px-6 py-4 select-none shrink-0 shadow-xs">
+    <div className="bg-white border-t border-slate-200 px-6 py-3 select-none shrink-0 shadow-xs">
+      {isRange && (
+        <div className="mb-2 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1 inline-flex">
+          Estadísticas del tramo seleccionado{rangeLabel ? `: ${rangeLabel}` : ''}
+        </div>
+      )}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-4">
         {/* Distancia Total */}
         <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex flex-col justify-between">
@@ -146,9 +169,9 @@ export const StatsPanel: React.FC<StatsPanelProps> = ({ activeProfile, unitSyste
             title={`Moderado (5-15%): ${slopeDist.moderate}%`}
           />
           <div
-            style={{ width: `${stats.totalDistance > 0 ? (slopeDist.steep / stats.totalDistance) * 100 : 0}%` }}
+            style={{ width: `${slopeDist.steep}%` }}
             className="bg-rose-600 h-full"
-            title={`Empinado (>15%): ${slopeDist.steep} ${distUnit}`}
+            title={`Empinado (>15%): ${slopeDist.steep}%`}
           />
         </div>
         <div className="flex items-center gap-4 text-[11px] text-slate-600 font-medium">

@@ -20,13 +20,18 @@ import {
   LatLng,
   UnitSystem,
   AppStatus,
+  ProviderHealth,
 } from './types';
 import {
   generateProfile,
-  parseGpx,
-  parseGeoJson,
-  parseKml,
+  importTrackFile,
+  routeLengthWarning,
+  polylineLength,
+  checkAllProvidersHealth,
+  getProviderHealthSnapshot,
 } from './services/elevationService';
+import type { RangeStats, ChartExportApi } from './components/ElevationChart';
+import type { ProfileStats } from './types';
 import { ProviderError } from './services/providers/types';
 import {
   loadSettings,
@@ -37,6 +42,7 @@ import {
 } from './lib/storage';
 
 function formatStatusMeta(profile: ElevationProfile): string {
+  const cacheTotal = (profile.cacheHits ?? 0) + (profile.cacheMisses ?? 0);
   const parts = [
     profile.providerName || profile.providerId,
     profile.modelName,
@@ -44,7 +50,9 @@ function formatStatusMeta(profile: ElevationProfile): string {
     profile.sampleSeparationM != null ? `muestreo ${profile.sampleSeparationM} m` : null,
     profile.sampleCount != null ? `${profile.sampleCount} pts` : null,
     profile.responseMs != null ? `${profile.responseMs} ms` : null,
-    profile.fromCache ? 'caché' : null,
+    cacheTotal > 0 ? `caché ${profile.cacheHits ?? 0}/${cacheTotal}` : null,
+    profile.apiRequests != null ? `${profile.apiRequests} consultas API` : null,
+    profile.viaProxy ? 'vía proxy' : null,
   ].filter(Boolean);
   return parts.join(' · ');
 }
@@ -129,9 +137,24 @@ export default function App() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [historyRefresh, setHistoryRefresh] = useState(0);
+  const [rangeStats, setRangeStats] = useState<ProfileStats | null>(null);
+  const [rangeSlopeDistribution, setRangeSlopeDistribution] = useState<{
+    flat: number;
+    moderate: number;
+    steep: number;
+  } | null>(null);
+  const [rangeKm, setRangeKm] = useState<{ startKm: number; endKm: number } | null>(null);
+  const [lengthWarning, setLengthWarning] = useState<string | null>(null);
+  const [providerHealth, setProviderHealth] = useState<Record<string, ProviderHealth>>(
+    () => getProviderHealthSnapshot()
+  );
+  const [isCheckingHealth, setIsCheckingHealth] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const chartExportRef = useRef<ChartExportApi | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isCalculatingRef = useRef(isCalculating);
+  isCalculatingRef.current = isCalculating;
   const waypointsRef = useRef(waypoints);
   waypointsRef.current = waypoints;
   const draftBeforeDrawRef = useRef<LatLng[]>([]);
@@ -153,6 +176,28 @@ export default function App() {
     else document.documentElement.classList.remove('dark');
   }, [isDarkMode]);
 
+  useEffect(() => {
+    if (waypoints.length < 2) {
+      setLengthWarning(null);
+      return;
+    }
+    setLengthWarning(routeLengthWarning(polylineLength(waypoints)));
+  }, [waypoints]);
+
+  const refreshHealth = useCallback(async (force = false) => {
+    setIsCheckingHealth(true);
+    try {
+      const next = await checkAllProvidersHealth(force);
+      setProviderHealth(next);
+    } finally {
+      setIsCheckingHealth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHealth(false);
+  }, [refreshHealth]);
+
   const handleGenerateProfile = useCallback(
     async (routeName?: string, providerOverride?: string) => {
       const wps = waypointsRef.current;
@@ -162,6 +207,20 @@ export default function App() {
         setSuggestAltProvider(false);
         return;
       }
+
+      const lenM = polylineLength(wps);
+      const warn = routeLengthWarning(lenM);
+      setLengthWarning(warn);
+      if (lenM > 500_000) {
+        setStatus('error');
+        setStatusMessage(warn || 'Recorrido demasiado largo (máx. 500 km).');
+        setSuggestAltProvider(false);
+        return;
+      }
+
+      setRangeStats(null);
+      setRangeSlopeDistribution(null);
+      setRangeKm(null);
 
       abortRef.current?.abort();
       const ac = new AbortController();
@@ -182,12 +241,14 @@ export default function App() {
         setStatus('completed');
         setStatusMessage(formatStatusMeta(profile));
         setSuggestAltProvider(false);
+        setProviderHealth(getProviderHealthSnapshot());
         void saveProfileToHistory(profile, wps)
           .then(() => setHistoryRefresh((n) => n + 1))
           .catch((e) => console.warn('Historial no disponible', e));
       } catch (err) {
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted || (err instanceof ProviderError && err.code === 'aborted')) return;
         console.error(err);
+        setProviderHealth(getProviderHealthSnapshot());
         const { status: st, message, suggestAltProvider: alt } = actionableError(err);
         setStatus(st);
         setStatusMessage(message);
@@ -202,14 +263,21 @@ export default function App() {
   const scheduleDebouncedCancel = useCallback(() => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
-      if (isCalculating) {
+      if (isCalculatingRef.current) {
         abortRef.current?.abort();
         setIsCalculating(false);
         setStatus('idle');
         setStatusMessage('Trazado modificado — genera de nuevo el perfil.');
       }
     }, 400);
-  }, [isCalculating]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const setWaypointsDebounced = useCallback(
     (updater: React.SetStateAction<LatLng[]>) => {
@@ -226,6 +294,9 @@ export default function App() {
     draftBeforeDrawRef.current = waypointsRef.current;
     setWaypoints([]);
     setActiveProfile(null);
+    setRangeStats(null);
+    setRangeSlopeDistribution(null);
+    setRangeKm(null);
     setInteractionMode('draw');
     setStatus('idle');
     setStatusMessage('Modo dibujo: haz clic en el mapa para añadir vértices.');
@@ -243,10 +314,10 @@ export default function App() {
     );
   }, []);
 
-  const handleFinishDraw = useCallback(() => {
+  const handleFinishDraw = useCallback((fromDoubleClick = false) => {
     // Si el fin viene de doble clic, el segundo clic acaba de añadir un punto: descartarlo
     let wps = waypointsRef.current;
-    if (Date.now() - lastPointAtRef.current < 400 && wps.length > 2) {
+    if (fromDoubleClick && Date.now() - lastPointAtRef.current < 400 && wps.length > 2) {
       wps = wps.slice(0, -1);
       setWaypoints(wps);
       waypointsRef.current = wps;
@@ -279,41 +350,29 @@ export default function App() {
   }, []);
 
   const handleImportFile = async (file: File) => {
-    try {
-      const text = await file.text();
-      const name = file.name.toLowerCase();
-      let pts: LatLng[] = [];
-      if (name.endsWith('.gpx')) pts = parseGpx(text);
-      else if (name.endsWith('.geojson') || name.endsWith('.json')) pts = parseGeoJson(text);
-      else if (name.endsWith('.kml')) pts = parseKml(text);
-      else {
-        setStatus('error');
-        setStatusMessage('Formato no soportado. Usa GPX, GeoJSON o KML.');
-        return;
-      }
-      if (pts.length < 2) {
-        setStatus('error');
-        setStatusMessage('El archivo no contiene una geometría con al menos 2 puntos.');
-        return;
-      }
-      if (pts.length > 500) {
-        const step = Math.ceil(pts.length / 400);
-        pts = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
-      }
-      setInteractionMode('idle');
-      setWaypoints(pts);
-      setActiveProfile(null);
-      abortRef.current?.abort();
-      setIsCalculating(false);
-      setStatus('idle');
-      setStatusMessage(
-        `Importados ${pts.length} puntos desde ${file.name}. Genera el perfil para analizar.`
-      );
-      setSuggestAltProvider(false);
-    } catch {
+    const result = await importTrackFile(file);
+    if (!result.ok) {
       setStatus('error');
-      setStatusMessage('No se pudo leer el archivo.');
+      setStatusMessage(result.error);
+      setSuggestAltProvider(false);
+      return;
     }
+    setInteractionMode('idle');
+    setWaypoints(result.points);
+    setActiveProfile(null);
+    setRangeStats(null);
+    setRangeSlopeDistribution(null);
+    setRangeKm(null);
+    abortRef.current?.abort();
+    setIsCalculating(false);
+    setStatus('idle');
+    const note = result.downsampled
+      ? ` (reducido de ${result.originalCount} a ${result.points.length} vértices)`
+      : '';
+    setStatusMessage(
+      `Importados ${result.points.length} puntos desde ${file.name}${note}. Genera el perfil para analizar.`
+    );
+    setSuggestAltProvider(false);
   };
 
   const handleLoadHistory = (entry: HistoryEntry) => {
@@ -322,11 +381,47 @@ export default function App() {
     setInteractionMode('idle');
     setWaypoints(entry.waypoints);
     setActiveProfile(entry.profile);
+    setRangeStats(null);
+    setRangeSlopeDistribution(null);
+    setRangeKm(null);
     setSelectedProviderId(entry.providerId || selectedProviderId);
     setStatus('completed');
     setStatusMessage(`Historial · ${formatStatusMeta(entry.profile)}`);
     setSuggestAltProvider(false);
   };
+
+  const handleMoveWaypoint = useCallback((index: number, latLng: LatLng) => {
+    setWaypointsDebounced((prev) => {
+      const next = [...prev];
+      if (index < 0 || index >= next.length) return prev;
+      next[index] = latLng;
+      return next;
+    });
+    setActiveProfile(null);
+    setRangeStats(null);
+    setRangeSlopeDistribution(null);
+    setRangeKm(null);
+    setStatus('idle');
+    setStatusMessage('Vértice movido. Genera de nuevo el perfil para actualizar elevaciones.');
+  }, [setWaypointsDebounced]);
+
+  const handleRangeStats = useCallback((range: RangeStats | null) => {
+    if (!range) {
+      setRangeStats(null);
+      setRangeSlopeDistribution(null);
+      setRangeKm(null);
+      return;
+    }
+    setRangeStats(range.stats);
+    setRangeSlopeDistribution(range.slopeDistribution);
+    setRangeKm({ startKm: range.startKm, endKm: range.endKm });
+  }, []);
+
+  const rangeLabel = rangeKm
+    ? unitSystem === 'imperial'
+      ? `${(rangeKm.startKm * 0.621371).toFixed(2)}–${(rangeKm.endKm * 0.621371).toFixed(2)} mi`
+      : `${rangeKm.startKm.toFixed(2)}–${rangeKm.endKm.toFixed(2)} km`
+    : null;
 
   const handleToggleUnits = () => {
     setUnitSystem((prev) => (prev === 'metric' ? 'imperial' : 'metric'));
@@ -346,6 +441,9 @@ export default function App() {
         onOpenSettings={() => setIsSettingsOpen(true)}
         isDarkMode={isDarkMode}
         onToggleTheme={() => setIsDarkMode(!isDarkMode)}
+        providerHealth={providerHealth}
+        isCheckingHealth={isCheckingHealth}
+        onRefreshHealth={() => void refreshHealth(true)}
       />
 
       {showStatusBar && (
@@ -400,6 +498,12 @@ export default function App() {
         </div>
       )}
 
+      {lengthWarning && !isDrawing && (
+        <div className="px-4 py-1.5 text-xs font-medium bg-amber-50 text-amber-900 border-b border-amber-200 dark:bg-amber-950/40 dark:text-amber-100 dark:border-amber-900">
+          {lengthWarning}
+        </div>
+      )}
+
       {status === 'completed' && activeProfile && !isDrawing && (
         <div className="px-4 py-1 text-[11px] bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-4 gap-y-0.5">
           <span>
@@ -430,6 +534,14 @@ export default function App() {
               {activeProfile.responseMs} ms
             </span>
           )}
+          {(activeProfile.cacheHits != null || activeProfile.apiRequests != null) && (
+            <span>
+              <strong className="text-slate-800 dark:text-slate-200">Caché / Consultas:</strong>{' '}
+              {activeProfile.cacheHits ?? 0} en caché · {activeProfile.cacheMisses ?? 0} sin caché ·{' '}
+              {activeProfile.apiRequests ?? 0} peticiones API
+              {activeProfile.viaProxy ? ' (proxy)' : ''}
+            </span>
+          )}
         </div>
       )}
 
@@ -454,7 +566,10 @@ export default function App() {
               onImportFile={handleImportFile}
               onNewTrace={handleNewTrace}
               isDrawing={isDrawing}
-              onFinishDraw={handleFinishDraw}
+              onFinishDraw={() => handleFinishDraw(false)}
+              providerHealth={providerHealth}
+              isCheckingHealth={isCheckingHealth}
+              onRefreshHealth={() => void refreshHealth(true)}
             />
             {!isDrawing && (
               <div className="px-4 pb-4">
@@ -473,6 +588,7 @@ export default function App() {
             onFinishDraw={handleFinishDraw}
             onUndoPoint={handleUndoPoint}
             onCancelDraw={handleCancelDraw}
+            onMoveWaypoint={handleMoveWaypoint}
             hoveredIndex={hoveredIndex}
             expanded={isDrawing}
           />
@@ -486,8 +602,16 @@ export default function App() {
                 onHoverPoint={setHoveredIndex}
                 isExpanded={isChartExpanded}
                 onToggleExpand={() => setIsChartExpanded(!isChartExpanded)}
+                onRangeStats={handleRangeStats}
+                exportApiRef={chartExportRef}
               />
-              <StatsPanel activeProfile={activeProfile} unitSystem={unitSystem} />
+              <StatsPanel
+                activeProfile={activeProfile}
+                unitSystem={unitSystem}
+                rangeStats={rangeStats}
+                rangeSlopeDistribution={rangeSlopeDistribution}
+                rangeLabel={rangeLabel}
+              />
             </>
           )}
         </div>
@@ -497,6 +621,8 @@ export default function App() {
         isOpen={isToolsOpen}
         onClose={() => setIsToolsOpen(false)}
         activeProfile={activeProfile}
+        chartExportRef={chartExportRef}
+        onImportFile={handleImportFile}
       />
 
       <DemComparisonModal
@@ -504,6 +630,7 @@ export default function App() {
         onClose={() => setIsDemComparisonOpen(false)}
         waypoints={waypoints}
         qualityConfig={qualityConfig}
+        providerHealth={providerHealth}
       />
 
       <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />

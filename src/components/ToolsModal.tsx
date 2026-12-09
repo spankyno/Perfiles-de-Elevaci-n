@@ -3,164 +3,249 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { X, Upload, Download, FileText, Check, Database, Share2, Printer } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  X,
+  Upload,
+  Download,
+  FileText,
+  Database,
+  Share2,
+  Image as ImageIcon,
+  Table,
+} from 'lucide-react';
 import { ElevationProfile } from '../types';
-import { exportToCsv, exportToGpx, exportToGeoJson, exportToJson } from '../services/elevationService';
+import {
+  exportToCsv,
+  exportToGpx,
+  exportToGeoJson,
+  exportToJson,
+} from '../services/elevationService';
+import {
+  exportToXlsxBlob,
+  XLSX_MIME,
+  profileFileBase,
+  downloadBlob,
+} from '../lib/exportFormats';
+import type { ChartExportApi } from './ElevationChart';
 
 interface ToolsModalProps {
   isOpen: boolean;
   onClose: () => void;
   activeProfile: ElevationProfile | null;
+  chartExportRef?: React.MutableRefObject<ChartExportApi | null>;
+  onImportFile?: (file: File) => void;
 }
 
-export const ToolsModal: React.FC<ToolsModalProps> = ({ isOpen, onClose, activeProfile }) => {
+export const ToolsModal: React.FC<ToolsModalProps> = ({
+  isOpen,
+  onClose,
+  activeProfile,
+  chartExportRef,
+  onImportFile,
+}) => {
   const [activeTab, setActiveTab] = useState<'import' | 'export'>('export');
-  const [copied, setCopied] = useState(false);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
-  const handleDownloadFile = (content: string, filename: string, mimeType: string) => {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  const base = activeProfile ? profileFileBase(activeProfile) : 'perfil';
+
+  const flash = (msg: string) => {
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(null), 2800);
   };
 
   const handleExportCsv = () => {
     if (!activeProfile) return;
-    const csv = exportToCsv(activeProfile);
-    handleDownloadFile(csv, `${activeProfile.name.toLowerCase().replace(/\s+/g, '_')}_elevation.csv`, 'text/csv');
+    downloadBlob(exportToCsv(activeProfile), `${base}_elevation.csv`, 'text/csv;charset=utf-8');
+    flash('CSV descargado (incluye metadatos en cabecera).');
   };
 
   const handleExportGpx = () => {
     if (!activeProfile) return;
-    const gpx = exportToGpx(activeProfile);
-    handleDownloadFile(gpx, `${activeProfile.name.toLowerCase().replace(/\s+/g, '_')}.gpx`, 'application/gpx+xml');
+    downloadBlob(exportToGpx(activeProfile), `${base}.gpx`, 'application/gpx+xml');
+    flash('GPX descargado.');
   };
 
   const handleExportGeoJson = () => {
     if (!activeProfile) return;
-    const json = exportToGeoJson(activeProfile);
-    handleDownloadFile(json, `${activeProfile.name.toLowerCase().replace(/\s+/g, '_')}.geojson`, 'application/json');
+    downloadBlob(
+      exportToGeoJson(activeProfile),
+      `${base}.geojson`,
+      'application/geo+json'
+    );
+    flash('GeoJSON descargado.');
   };
 
   const handleExportJson = () => {
     if (!activeProfile) return;
-    const json = exportToJson(activeProfile);
-    handleDownloadFile(json, `${activeProfile.name.toLowerCase().replace(/\s+/g, '_')}_full.json`, 'application/json');
+    downloadBlob(exportToJson(activeProfile), `${base}_full.json`, 'application/json');
+    flash('JSON completo descargado.');
   };
 
-  const handleSimulatedImport = (type: string) => {
-    setImportStatus(
-      `Usa el control «Importar GPX / GeoJSON / KML» del panel lateral para cargar un archivo real (${type}).`
+  const handleExportXlsx = () => {
+    if (!activeProfile) return;
+    downloadBlob(
+      exportToXlsxBlob(activeProfile),
+      `${base}_analisis.xlsx`,
+      XLSX_MIME
     );
-    setTimeout(() => setImportStatus(null), 3500);
+    flash('Excel (.xlsx) descargado: hojas Estadisticas, Muestras y Metadatos.');
+  };
+
+  const handleExportPng = () => {
+    if (!activeProfile) return;
+    const ok = chartExportRef?.current?.exportPng(`${base}_perfil.png`);
+    if (ok) flash('PNG del gráfico descargado.');
+    else
+      flash(
+        'No se pudo exportar el gráfico. Genera un perfil y asegúrate de que el gráfico esté visible.'
+      );
+  };
+
+  const handleFile = (file: File | undefined) => {
+    if (!file || !onImportFile) return;
+    onImportFile(file);
+    flash(`Importando «${file.name}»…`);
+    onClose();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 select-none">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-slate-200">
-        {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-slate-50 border-b border-slate-200">
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Database className="w-5 h-5 text-blue-600" />
-            <span>Herramientas de Importación y Exportación GIS</span>
+            <span>Importación y exportación</span>
           </h2>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 hover:bg-slate-200 rounded-lg text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 hover:bg-slate-200 rounded-lg text-slate-500 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Tabs */}
         <div className="flex border-b border-slate-200 bg-slate-50/50 px-6 gap-6">
           <button
+            type="button"
             onClick={() => setActiveTab('export')}
-            className={`py-3 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'export' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'
+            className={`py-3 text-sm font-semibold border-b-2 cursor-pointer ${
+              activeTab === 'export'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500'
             }`}
           >
-            Exportar Resultados
+            Exportar
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('import')}
-            className={`py-3 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'import' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'
+            className={`py-3 text-sm font-semibold border-b-2 cursor-pointer ${
+              activeTab === 'import'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500'
             }`}
           >
-            Importar Archivos de Ruta
+            Importar
           </button>
         </div>
 
-        {/* Modal Body */}
         <div className="p-6">
+          {statusMsg && (
+            <div className="mb-3 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-medium">
+              {statusMsg}
+            </div>
+          )}
+
           {activeTab === 'export' ? (
             <div className="space-y-4">
               <p className="text-xs text-slate-600">
-                Exporte el perfil topográfico activo y las estadísticas del terreno en formatos geoespaciales estándar o informes técnicos.
+                Las exportaciones incluyen metadatos del proveedor, resolución del DEM, muestreo y
+                estadísticas. Requieren un perfil generado.
               </p>
-
-              {importStatus && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-medium">
-                  {importStatus}
-                </div>
-              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <button
+                  type="button"
                   onClick={handleExportCsv}
                   disabled={!activeProfile}
-                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 transition-all cursor-pointer disabled:opacity-50 text-left"
+                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 cursor-pointer disabled:opacity-50 text-left"
                 >
                   <FileText className="w-5 h-5 text-blue-600 shrink-0" />
                   <div>
-                    <div className="font-semibold text-slate-900">Exportar CSV</div>
-                    <div className="text-slate-500 text-[11px]">Distancia, altitud, coordenadas y pendientes</div>
+                    <div className="font-semibold text-slate-900">CSV</div>
+                    <div className="text-slate-500 text-[11px]">Muestras + metadatos en cabecera</div>
                   </div>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleExportGpx}
                   disabled={!activeProfile}
-                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 transition-all cursor-pointer disabled:opacity-50 text-left"
+                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 cursor-pointer disabled:opacity-50 text-left"
                 >
                   <Download className="w-5 h-5 text-emerald-600 shrink-0" />
                   <div>
-                    <div className="font-semibold text-slate-900">Exportar GPX</div>
-                    <div className="text-slate-500 text-[11px]">Track GPS con elevaciones incrustadas</div>
+                    <div className="font-semibold text-slate-900">GPX</div>
+                    <div className="text-slate-500 text-[11px]">Track con elevaciones</div>
                   </div>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleExportGeoJson}
                   disabled={!activeProfile}
-                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 transition-all cursor-pointer disabled:opacity-50 text-left"
+                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 cursor-pointer disabled:opacity-50 text-left"
                 >
                   <Share2 className="w-5 h-5 text-purple-600 shrink-0" />
                   <div>
-                    <div className="font-semibold text-slate-900">Exportar GeoJSON</div>
-                    <div className="text-slate-500 text-[11px]">FeatureCollection estándar SIG</div>
+                    <div className="font-semibold text-slate-900">GeoJSON</div>
+                    <div className="text-slate-500 text-[11px]">LineString 3D + propiedades</div>
                   </div>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleExportJson}
                   disabled={!activeProfile}
-                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 transition-all cursor-pointer disabled:opacity-50 text-left"
+                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 cursor-pointer disabled:opacity-50 text-left"
                 >
-                  <Database className="w-5 h-5 text-rose-600 shrink-0" />
+                  <Database className="w-5 h-5 text-slate-600 shrink-0" />
                   <div>
-                    <div className="font-semibold text-slate-900">Exportar JSON completo</div>
-                    <div className="text-slate-500 text-[11px]">Perfil, estadísticas y metadatos del proveedor</div>
+                    <div className="font-semibold text-slate-900">JSON completo</div>
+                    <div className="text-slate-500 text-[11px]">Perfil, stats y metadatos</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportXlsx}
+                  disabled={!activeProfile}
+                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 cursor-pointer disabled:opacity-50 text-left"
+                >
+                  <Table className="w-5 h-5 text-emerald-700 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-slate-900">Excel (.xlsx)</div>
+                    <div className="text-slate-500 text-[11px]">
+                      Hojas: estadísticas, muestras, metadatos
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportPng}
+                  disabled={!activeProfile}
+                  className="p-3.5 bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-xl flex items-center gap-3 cursor-pointer disabled:opacity-50 text-left"
+                >
+                  <ImageIcon className="w-5 h-5 text-rose-600 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-slate-900">PNG del gráfico</div>
+                    <div className="text-slate-500 text-[11px]">Imagen del perfil altimétrico</div>
                   </div>
                 </button>
               </div>
@@ -168,37 +253,45 @@ export const ToolsModal: React.FC<ToolsModalProps> = ({ isOpen, onClose, activeP
           ) : (
             <div className="space-y-4">
               <p className="text-xs text-slate-600">
-                Arrastre o seleccione archivos geográficos compatibles para generar automáticamente su perfil de elevación.
+                Importa GPX, GeoJSON o KML (máx. 8 MB). Los tracks densos se reducen de forma
+                uniforme para mantener el rendimiento (~400 vértices).
               </p>
 
-              {importStatus && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-medium">
-                  {importStatus}
-                </div>
-              )}
-
-              <div className="border-2 border-dashed border-slate-200 rounded-xl p-8 text-center bg-slate-50/50 hover:bg-slate-50 transition-colors">
+              <div
+                className="border-2 border-dashed border-slate-200 rounded-xl p-8 text-center bg-slate-50/50 hover:bg-slate-50 transition-colors cursor-pointer"
+                onClick={() => fileRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const f = e.dataTransfer.files?.[0];
+                  handleFile(f);
+                }}
+              >
                 <Upload className="w-8 h-8 text-blue-600 mx-auto mb-2" />
                 <div className="text-xs font-semibold text-slate-800 mb-1">
-                  Importar GPX, KML o GeoJSON
+                  Arrastra un archivo o haz clic para seleccionar
                 </div>
-                <div className="text-[11px] text-slate-500 mb-4">
-                  Soporta ficheros de tracks, rutas y waypoints GPS
-                </div>
-                <div className="flex justify-center gap-2">
-                  <button
-                    onClick={() => handleSimulatedImport('GPX')}
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium cursor-pointer"
-                  >
-                    Seleccionar GPX
-                  </button>
-                  <button
-                    onClick={() => handleSimulatedImport('KML')}
-                    className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-medium cursor-pointer"
-                  >
-                    Seleccionar KML
-                  </button>
-                </div>
+                <div className="text-[11px] text-slate-500 mb-4">.gpx · .geojson · .json · .kml</div>
+                <button
+                  type="button"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium cursor-pointer"
+                >
+                  Seleccionar archivo
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".gpx,.geojson,.json,.kml,application/gpx+xml,application/geo+json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleFile(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
               </div>
             </div>
           )}

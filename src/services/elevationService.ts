@@ -5,9 +5,11 @@ import {
   LatLng,
   ProfilePoint,
   ElevationResult,
+  ProviderHealth,
 } from '../types';
 import {
   samplePolyline,
+  samplePolylineAdaptive,
   buildProfilePoints,
   smoothElevations,
   computeStats,
@@ -17,12 +19,21 @@ import {
   generateId,
   haversineDistance,
   polylineLength,
+  routeLengthWarning,
 } from '../lib/geo';
+export { routeLengthWarning, polylineLength } from '../lib/geo';
 import { DemAdapter, ProviderError } from './providers/types';
+import {
+  getElevationsCached,
+  setCachedElevations,
+  type CacheStats,
+} from '../lib/elevationCache';
 import { IgnMdt05Adapter } from './providers/ign';
 import { OpenTopoDataAdapter } from './providers/opentopodata';
 import { OpenElevationAdapter } from './providers/openelevation';
 import { ElevationApiEuAdapter } from './providers/elevationapi';
+import { OpenTopographyAdapter } from './providers/opentopography';
+import { proxyElevations, proxyHealth, proxyProfile } from './proxyClient';
 
 export const DEM_PROVIDERS: DemProvider[] = [
   {
@@ -85,6 +96,17 @@ export const DEM_PROVIDERS: DemProvider[] = [
     type: 'JSON Endpoint',
     latency: 'variable',
   },
+  {
+    id: 'opentopography',
+    name: 'OpenTopography (Copernicus 30 m)',
+    model: 'COP30 — vía proxy seguro',
+    resolution: '30 metros',
+    coverage: 'Global (clave en servidor)',
+    status: 'offline',
+    type: 'Proxy Worker REST',
+    latency: 'variable',
+    requiresServerKey: true,
+  },
 ];
 
 export const PRESET_ROUTES: {
@@ -132,7 +154,137 @@ const adapters: Record<string, DemAdapter> = {
   opentopodata_eudem: new OpenTopoDataAdapter('eudem25m'),
   openelevation: new OpenElevationAdapter(),
   free_elevation: new ElevationApiEuAdapter(),
+  opentopography: new OpenTopographyAdapter(),
 };
+
+// ---- Provider health state ----
+
+const providerHealthMap: Record<string, ProviderHealth> = {
+  ign_mdt05: { id: 'ign_mdt05', status: 'checking' },
+  opentopodata: { id: 'opentopodata', status: 'checking' },
+  opentopodata_eudem: { id: 'opentopodata_eudem', status: 'checking' },
+  openelevation: { id: 'openelevation', status: 'checking' },
+  free_elevation: { id: 'free_elevation', status: 'checking' },
+  opentopography: {
+    id: 'opentopography',
+    status: 'offline',
+    configured: false,
+    reason: 'Requiere OPEN_TOPOGRAPHY_API_KEY en el servidor',
+  },
+};
+
+export function getProviderHealthSnapshot(): Record<string, ProviderHealth> {
+  return { ...providerHealthMap };
+}
+
+export function isProviderOffline(providerId: string): boolean {
+  return providerHealthMap[providerId]?.status === 'offline';
+}
+
+function updateHealthEntry(id: string, patch: Partial<ProviderHealth>): void {
+  providerHealthMap[id] = {
+    ...(providerHealthMap[id] || { id, status: 'active' }),
+    ...patch,
+    id,
+  };
+}
+
+/** Probe all providers (via /api/health first, with direct fallback in local Vite dev). */
+export async function checkAllProvidersHealth(
+  force = false,
+  signal?: AbortSignal
+): Promise<Record<string, ProviderHealth>> {
+  const viaWorker = await proxyHealth(force, signal);
+  if (viaWorker) {
+    for (const [id, info] of Object.entries(viaWorker.providers)) {
+      updateHealthEntry(id, info);
+    }
+    return getProviderHealthSnapshot();
+  }
+
+  const now = new Date().toISOString();
+  const probeOne = async (id: string, adapter: DemAdapter) => {
+    const t0 = performance.now();
+    const ok = await adapter.checkAvailability(signal);
+    const latencyMs = Math.round(performance.now() - t0);
+    updateHealthEntry(id, {
+      status: ok ? (latencyMs > 3500 ? 'degraded' : 'active') : 'offline',
+      latencyMs,
+      checkedAt: now,
+      reason: ok ? undefined : 'Sin respuesta en comprobación directa',
+    });
+  };
+
+  await Promise.allSettled([
+    probeOne('ign_mdt05', adapters.ign_mdt05),
+    probeOne('opentopodata', adapters.opentopodata).then(() => {
+      updateHealthEntry('opentopodata_eudem', {
+        ...providerHealthMap.opentopodata,
+        id: 'opentopodata_eudem',
+      });
+    }),
+    probeOne('openelevation', adapters.openelevation),
+    probeOne('free_elevation', adapters.free_elevation),
+  ]);
+
+  updateHealthEntry('opentopography', {
+    status: 'offline',
+    configured: false,
+    checkedAt: now,
+    reason: 'Requiere proxy /api/elevation con OPEN_TOPOGRAPHY_API_KEY',
+  });
+
+  return getProviderHealthSnapshot();
+}
+
+/** Dataset id used as cache namespace (provider + model) */
+function cacheDatasetId(providerResolvedId: string, model?: string): string {
+  return `${providerResolvedId}:${model || 'default'}`;
+}
+
+function estimateBatchRequests(providerId: string, pointCount: number): number {
+  if (pointCount <= 0) return 0;
+  if (providerId.startsWith('opentopodata')) return Math.ceil(pointCount / 100);
+  if (providerId === 'ign_mdt05') return Math.ceil(pointCount / 50);
+  if (providerId === 'free_elevation') return Math.ceil(pointCount / 40);
+  if (providerId === 'opentopography') return pointCount;
+  return 1;
+}
+
+async function fetchElevationsWithCache(
+  adapter: DemAdapter,
+  resolvedId: string,
+  samples: LatLng[],
+  signal?: AbortSignal
+): Promise<{
+  elevations: (number | null)[];
+  cacheStats: CacheStats;
+  apiRequests: number;
+  viaProxy: boolean;
+}> {
+  const meta = adapter.getMetadata();
+  const dataset = cacheDatasetId(resolvedId, meta.model);
+  let apiRequests = 0;
+  let viaProxy = false;
+
+  const { results, stats } = await getElevationsCached(dataset, samples, async (missing) => {
+    const proxied = await proxyElevations(resolvedId, missing, signal);
+    if (proxied.available) {
+      viaProxy = true;
+      apiRequests += proxied.apiRequests;
+      return proxied.results;
+    }
+    apiRequests += estimateBatchRequests(resolvedId, missing.length);
+    return adapter.getElevations(missing, signal);
+  });
+
+  return {
+    elevations: results.map((r) => r.elevation),
+    cacheStats: stats,
+    apiRequests,
+    viaProxy,
+  };
+}
 
 function resolveSampleSeparation(mode: AnalysisQualityConfig['mode'], custom: number): number {
   switch (mode) {
@@ -153,17 +305,18 @@ function resolveSampleSeparation(mode: AnalysisQualityConfig['mode'], custom: nu
  */
 export async function selectProvider(
   providerId: string,
-  waypoints: LatLng[]
+  waypoints: LatLng[],
+  signal?: AbortSignal
 ): Promise<{ adapter: DemAdapter; resolvedId: string }> {
   if (providerId !== 'auto' && adapters[providerId]) {
     return { adapter: adapters[providerId], resolvedId: providerId };
   }
 
-  // Auto cascade
-  if (isInSpain(waypoints)) {
+  // Auto cascade (skipping providers marked offline by health check)
+  if (isInSpain(waypoints) && !isProviderOffline('ign_mdt05')) {
     try {
       const ign = adapters.ign_mdt05;
-      if (await ign.checkAvailability()) {
+      if (providerHealthMap.ign_mdt05?.status === 'active' || (await ign.checkAvailability(signal))) {
         return { adapter: ign, resolvedId: 'ign_mdt05' };
       }
     } catch {
@@ -171,17 +324,22 @@ export async function selectProvider(
     }
   }
 
-  if (isInEurope(waypoints)) {
-    try {
-      const eu = adapters.opentopodata_eudem;
-      // Don't hammer availability; try once
-      return { adapter: eu, resolvedId: 'opentopodata_eudem' };
-    } catch {
-      /* fall through */
-    }
+  if (isInEurope(waypoints) && !isProviderOffline('opentopodata_eudem')) {
+    return { adapter: adapters.opentopodata_eudem, resolvedId: 'opentopodata_eudem' };
   }
 
-  // Global default: Open Topo Data SRTM
+  if (!isProviderOffline('opentopodata')) {
+    return { adapter: adapters.opentopodata, resolvedId: 'opentopodata' };
+  }
+
+  if (!isProviderOffline('free_elevation')) {
+    return { adapter: adapters.free_elevation, resolvedId: 'free_elevation' };
+  }
+
+  if (!isProviderOffline('openelevation')) {
+    return { adapter: adapters.openelevation, resolvedId: 'openelevation' };
+  }
+
   return { adapter: adapters.opentopodata, resolvedId: 'opentopodata' };
 }
 
@@ -224,62 +382,114 @@ export async function generateProfile(
   const stepM = resolveSampleSeparation(qualityConfig.mode, qualityConfig.sampleSeparation);
   const t0 = performance.now();
 
-  const { adapter, resolvedId } = await selectProvider(providerId, waypointsList);
-  const meta = adapter.getMetadata();
+  const { adapter, resolvedId: initialResolvedId } = await selectProvider(
+    providerId,
+    waypointsList,
+    signal
+  );
+  let resolvedId = initialResolvedId;
+  const meta = { ...adapter.getMetadata() };
 
   let samples: LatLng[];
   let elevations: (number | null)[];
   let distancesFromProvider: number[] | undefined;
+  let cacheStats: CacheStats = { hits: 0, misses: 0, written: 0 };
+  let apiRequests = 0;
+  let viaProxy = false;
 
-  // Prefer native profile endpoint (IGN)
-  if (adapter.getProfile) {
-    try {
-      const native = await adapter.getProfile(waypointsList, stepM);
-      if (native && native.points.length > 0) {
-        samples = native.points.map((p) => ({ lat: p.lat, lng: p.lng }));
-        elevations = native.points.map((p) => p.elevation);
-        distancesFromProvider = native.distances;
-      } else {
-        throw new Error('empty native profile');
-      }
-    } catch (e) {
-      // Fallback to sampling + getElevations
-      if (e instanceof ProviderError && e.code === 'out_of_coverage') {
-        // try next provider in auto mode
-        if (providerId === 'auto' || providerId === 'ign_mdt05') {
-          const fallback = adapters.opentopodata;
-          samples = samplePolyline(waypointsList, stepM);
-          const results = await fallback.getElevations(samples);
-          elevations = results.map((r) => r.elevation);
-          // override resolved
-          Object.assign(meta, fallback.getMetadata());
-          // continue below
+  const tryNativeProfile = async () => {
+    const proxied = await proxyProfile(resolvedId, waypointsList, stepM, signal);
+    if (proxied.available) {
+      viaProxy = true;
+      apiRequests += proxied.apiRequests;
+      return { points: proxied.points, distances: proxied.distances };
+    }
+    apiRequests += 1;
+    return adapter.getProfile!(waypointsList, stepM, signal);
+  };
+
+  try {
+    // Prefer native profile endpoint (IGN)
+    if (adapter.getProfile) {
+      try {
+        const native = await tryNativeProfile();
+        if (native && native.points.length > 0) {
+          samples = native.points.map((p) => ({ lat: p.lat, lng: p.lng }));
+          elevations = native.points.map((p) => p.elevation);
+          distancesFromProvider = native.distances;
+          cacheStats = { hits: 0, misses: native.points.length, written: native.points.length };
+          void setCachedElevations(
+            cacheDatasetId(resolvedId, meta.model),
+            native.points.map((p) => ({
+              lat: p.lat,
+              lng: p.lng,
+              elevation: p.elevation,
+              dataset: meta.model,
+            }))
+          );
         } else {
+          throw new Error('empty native profile');
+        }
+      } catch (e) {
+        if (signal?.aborted || (e instanceof ProviderError && e.code === 'aborted')) {
           throw e;
         }
-      } else {
-        samples = samplePolyline(waypointsList, stepM);
-        // Cap sample count for free APIs
-        const maxSamples = resolvedId === 'opentopodata' || resolvedId === 'opentopodata_eudem' ? 400 : 800;
-        if (samples.length > maxSamples) {
-          const factor = Math.ceil(samples.length / maxSamples);
-          samples = samples.filter((_, i) => i % factor === 0 || i === samples.length - 1);
+        // Fallback to sampling + getElevations
+        if (e instanceof ProviderError && e.code === 'out_of_coverage') {
+          if (providerId === 'auto' || providerId === 'ign_mdt05') {
+            const fallback = adapters.opentopodata;
+            resolvedId = 'opentopodata';
+            samples = samplePolylineAdaptive(waypointsList, stepM, { maxPoints: 400 });
+            const r = await fetchElevationsWithCache(fallback, 'opentopodata', samples, signal);
+            elevations = r.elevations;
+            cacheStats = r.cacheStats;
+            apiRequests += r.apiRequests;
+            viaProxy = viaProxy || r.viaProxy;
+            Object.assign(meta, fallback.getMetadata());
+          } else {
+            throw e;
+          }
+        } else {
+          const maxSamples =
+            resolvedId === 'opentopodata' || resolvedId === 'opentopodata_eudem' ? 400 : 500;
+          samples = samplePolylineAdaptive(waypointsList, stepM, { maxPoints: maxSamples });
+          const r = await fetchElevationsWithCache(adapter, resolvedId, samples, signal);
+          elevations = r.elevations;
+          cacheStats = r.cacheStats;
+          apiRequests += r.apiRequests;
+          viaProxy = viaProxy || r.viaProxy;
         }
-        const results = await adapter.getElevations(samples);
-        elevations = results.map((r) => r.elevation);
       }
+    } else {
+      const maxSamples =
+        resolvedId === 'opentopography'
+          ? 25
+          : resolvedId.startsWith('opentopodata')
+            ? 400
+            : 500;
+      samples = samplePolylineAdaptive(waypointsList, stepM, { maxPoints: maxSamples });
+      if (signal?.aborted) throw new ProviderError('Cancelado', 'aborted');
+      const r = await fetchElevationsWithCache(adapter, resolvedId, samples, signal);
+      elevations = r.elevations;
+      cacheStats = r.cacheStats;
+      apiRequests = r.apiRequests;
+      viaProxy = r.viaProxy;
     }
-  } else {
-    samples = samplePolyline(waypointsList, stepM);
-    const maxSamples =
-      resolvedId.startsWith('opentopodata') ? 400 : resolvedId === 'openelevation' ? 500 : 600;
-    if (samples.length > maxSamples) {
-      const factor = Math.ceil(samples.length / maxSamples);
-      samples = samples.filter((_, i) => i % factor === 0 || i === samples.length - 1);
+
+    updateHealthEntry(resolvedId, {
+      status: 'active',
+      checkedAt: new Date().toISOString(),
+      reason: undefined,
+    });
+  } catch (err) {
+    if (err instanceof ProviderError && (err.code === 'timeout' || err.code === 'unavailable' || err.code === 'network')) {
+      updateHealthEntry(resolvedId, {
+        status: err.code === 'unavailable' ? 'offline' : 'degraded',
+        checkedAt: new Date().toISOString(),
+        reason: err.message,
+      });
     }
-    if (signal?.aborted) throw new ProviderError('Cancelado', 'unknown');
-    const results = await adapter.getElevations(samples);
-    elevations = results.map((r) => r.elevation);
+    throw err;
   }
 
   // Ensure samples and elevations aligned
@@ -320,12 +530,9 @@ export async function generateProfile(
     );
   }
 
-  let smoothedPoints: ProfilePoint[] | undefined;
-  if (qualityConfig.smoothing) {
-    smoothedPoints = smoothElevations(points, 5);
-  }
-
-  const statsSource = smoothedPoints && qualityConfig.smoothing ? smoothedPoints : points;
+  // Always keep a smoothed copy for chart comparison; stats use it only if smoothing is on
+  const smoothedPoints = smoothElevations(points, 5);
+  const statsSource = qualityConfig.smoothing ? smoothedPoints : points;
   const stats = computeStats(statsSource);
   const slopeDistribution = computeSlopeDistribution(statsSource);
 
@@ -395,10 +602,24 @@ export async function generateProfile(
     sampleSeparationM: stepM,
     sampleCount: points.length,
     responseMs,
+    fromCache: cacheStats.hits > 0 && cacheStats.misses === 0,
+    cacheHits: cacheStats.hits,
+    cacheMisses: cacheStats.misses,
+    apiRequests,
+    viaProxy,
     quality: qualityConfig.mode,
     createdAt: new Date().toISOString(),
   };
 }
+
+/** Expose last cache stats via module for UI (optional) */
+export function formatCacheHint(stats: CacheStats): string {
+  if (stats.hits + stats.misses === 0) return '';
+  const total = stats.hits + stats.misses;
+  const pct = Math.round((stats.hits / total) * 100);
+  return `caché ${stats.hits}/${total} (${pct}%)`;
+}
+
 
 /** Compare same route across multiple providers */
 export async function compareProviders(
@@ -425,9 +646,25 @@ export async function compareProviders(
 // ---- Exports ----
 
 export function exportToCsv(profile: ElevationProfile): string {
-  const lines = [
-    'index,distance_km,elevation_m,lat,lng,slope_pct',
+  // Re-export rich CSV with metadata comments
+  const meta = [
+    `# Elevation Profile Studio`,
+    `# name: ${profile.name}`,
+    `# createdAt: ${profile.createdAt}`,
+    `# providerId: ${profile.providerId}`,
+    `# providerName: ${profile.providerName ?? ''}`,
+    `# model: ${profile.modelName ?? ''}`,
+    `# modelResolution: ${profile.modelResolution ?? ''}`,
+    `# sampleSeparationM: ${profile.sampleSeparationM ?? ''}`,
+    `# sampleCount: ${profile.sampleCount ?? profile.points.length}`,
+    `# quality: ${profile.quality}`,
+    `# totalDistanceKm: ${profile.stats.totalDistance}`,
+    `# elevationGainM: ${profile.stats.elevationGain}`,
+    `# elevationLossM: ${profile.stats.elevationLoss}`,
+    `# minElevationM: ${profile.stats.minElevation}`,
+    `# maxElevationM: ${profile.stats.maxElevation}`,
   ];
+  const lines = [...meta, 'index,distance_km,elevation_m,lat,lng,slope_pct'];
   profile.points.forEach((p, i) => {
     lines.push(
       `${i},${p.distance.toFixed(4)},${p.elevation.toFixed(2)},${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.slope.toFixed(2)}`
@@ -448,6 +685,10 @@ export function exportToGpx(profile: ElevationProfile): string {
   <metadata>
     <name>${escapeXml(profile.name)}</name>
     <time>${profile.createdAt}</time>
+    <desc>${escapeXml(
+      `provider=${profile.providerId}; model=${profile.modelName || ''}; resolution=${profile.modelResolution || ''}; samples=${profile.sampleCount ?? profile.points.length}; separation_m=${profile.sampleSeparationM ?? ''}`
+    )}</desc>
+    <keywords>${escapeXml(profile.providerId)}</keywords>
   </metadata>
   <trk>
     <name>${escapeXml(profile.name)}</name>
@@ -467,16 +708,25 @@ export function exportToGeoJson(profile: ElevationProfile): string {
           type: 'Feature',
           properties: {
             name: profile.name,
-            provider: profile.providerId,
+            providerId: profile.providerId,
+            providerName: profile.providerName,
             model: profile.modelName,
             resolution: profile.modelResolution,
+            sampleSeparationM: profile.sampleSeparationM,
+            sampleCount: profile.sampleCount,
+            quality: profile.quality,
             totalDistanceKm: profile.stats.totalDistance,
             elevationGainM: profile.stats.elevationGain,
             elevationLossM: profile.stats.elevationLoss,
             minElevationM: profile.stats.minElevation,
             maxElevationM: profile.stats.maxElevation,
-            sampleCount: profile.sampleCount,
+            avgElevationM: profile.stats.avgElevation,
+            startElevationM: profile.stats.startElevation,
+            endElevationM: profile.stats.endElevation,
+            maxSlopePct: profile.stats.maxSlope,
+            responseMs: profile.responseMs,
             createdAt: profile.createdAt,
+            software: 'Elevation Profile Studio',
           },
           geometry: {
             type: 'LineString',
@@ -502,51 +752,90 @@ function escapeXml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Parse simple GPX track/route into waypoints */
-export function parseGpx(text: string): LatLng[] {
-  const pts: LatLng[] = [];
-  const re = /<trkpt[^>]*\slat=["']([-\d.]+)["'][^>]*\slon=["']([-\d.]+)["'][^>]*>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    pts.push({ lat: parseFloat(m[1]), lng: parseFloat(m[2]) });
-  }
-  if (pts.length < 2) {
-    const re2 = /<rtept[^>]*\slat=["']([-\d.]+)["'][^>]*\slon=["']([-\d.]+)["'][^>]*>/gi;
-    while ((m = re2.exec(text))) {
-      pts.push({ lat: parseFloat(m[1]), lng: parseFloat(m[2]) });
-    }
-  }
-  if (pts.length < 2) {
-    // wpt
-    const re3 = /<wpt[^>]*\slat=["']([-\d.]+)["'][^>]*\slon=["']([-\d.]+)["'][^>]*>/gi;
-    while ((m = re3.exec(text))) {
-      pts.push({ lat: parseFloat(m[1]), lng: parseFloat(m[2]) });
-    }
-  }
-  return pts;
+export const IMPORT_MAX_BYTES = 8 * 1024 * 1024; // 8 MB
+export const IMPORT_MAX_POINTS = 5000;
+export const IMPORT_TARGET_POINTS = 400;
+
+/** Extract lat/lon from a GPX point tag regardless of attribute order */
+function gpxLatLng(tag: string): LatLng | null {
+  const latM = /\blat=["']([-\d.]+)["']/i.exec(tag);
+  const lonM = /\blon=["']([-\d.]+)["']/i.exec(tag);
+  if (!latM || !lonM) return null;
+  const lat = parseFloat(latM[1]);
+  const lng = parseFloat(lonM[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
 }
 
-/** Parse GeoJSON LineString / MultiLineString / FeatureCollection */
+/** Parse GPX tracks / routes / waypoints (attribute order independent) */
+export function parseGpx(text: string): LatLng[] {
+  const pts: LatLng[] = [];
+  // Prefer track points
+  const trk = text.match(/<trkpt\b[^>]*>/gi) || [];
+  for (const tag of trk) {
+    const p = gpxLatLng(tag);
+    if (p) pts.push(p);
+  }
+  if (pts.length < 2) {
+    const rte = text.match(/<rtept\b[^>]*>/gi) || [];
+    for (const tag of rte) {
+      const p = gpxLatLng(tag);
+      if (p) pts.push(p);
+    }
+  }
+  if (pts.length < 2) {
+    const wpt = text.match(/<wpt\b[^>]*>/gi) || [];
+    for (const tag of wpt) {
+      const p = gpxLatLng(tag);
+      if (p) pts.push(p);
+    }
+  }
+  return dedupeSequential(pts);
+}
+
+/** Parse GeoJSON LineString / MultiLineString / GeometryCollection / Feature(s) */
 export function parseGeoJson(text: string): LatLng[] {
   const data = JSON.parse(text);
   const pts: LatLng[] = [];
 
-  const addCoords = (coords: number[][]) => {
+  const addLine = (coords: unknown) => {
+    if (!Array.isArray(coords)) return;
     for (const c of coords) {
-      if (Array.isArray(c) && c.length >= 2) {
-        pts.push({ lat: c[1], lng: c[0] });
+      if (Array.isArray(c) && c.length >= 2 && typeof c[0] === 'number') {
+        const lng = Number(c[0]);
+        const lat = Number(c[1]);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) pts.push({ lat, lng });
       }
     }
   };
 
-  const handleGeom = (g: { type: string; coordinates: unknown }) => {
-    if (!g) return;
-    if (g.type === 'LineString') addCoords(g.coordinates as number[][]);
-    else if (g.type === 'MultiLineString') {
-      for (const line of g.coordinates as number[][][]) addCoords(line);
-    } else if (g.type === 'Point') {
-      const c = g.coordinates as number[];
-      pts.push({ lat: c[1], lng: c[0] });
+  const handleGeom = (g: { type?: string; coordinates?: unknown; geometries?: unknown[] } | null) => {
+    if (!g || !g.type) return;
+    switch (g.type) {
+      case 'LineString':
+        addLine(g.coordinates);
+        break;
+      case 'MultiLineString':
+        if (Array.isArray(g.coordinates)) {
+          for (const line of g.coordinates) addLine(line);
+        }
+        break;
+      case 'Point': {
+        const c = g.coordinates as number[];
+        if (Array.isArray(c) && c.length >= 2) pts.push({ lat: c[1], lng: c[0] });
+        break;
+      }
+      case 'MultiPoint':
+        addLine(g.coordinates);
+        break;
+      case 'GeometryCollection':
+        if (Array.isArray(g.geometries)) {
+          for (const sub of g.geometries) handleGeom(sub as { type?: string; coordinates?: unknown });
+        }
+        break;
+      default:
+        break;
     }
   };
 
@@ -557,27 +846,120 @@ export function parseGeoJson(text: string): LatLng[] {
   } else {
     handleGeom(data);
   }
-  return pts;
+  return dedupeSequential(pts);
 }
 
-/** Very light KML LineString extractor */
+/** KML / KMZ-like coordinate blocks (LineString, tracks) */
 export function parseKml(text: string): LatLng[] {
   const pts: LatLng[] = [];
   const re = /<coordinates[^>]*>([\s\S]*?)<\/coordinates>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const block = m[1].trim();
-    const pairs = block.split(/[\s\n]+/).filter(Boolean);
+    const pairs = block.split(/[\s\n\r]+/).filter(Boolean);
     for (const pair of pairs) {
       const parts = pair.split(',');
       if (parts.length >= 2) {
         const lng = parseFloat(parts[0]);
         const lat = parseFloat(parts[1]);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) pts.push({ lat, lng });
+        if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90) {
+          pts.push({ lat, lng });
+        }
       }
     }
   }
-  return pts;
+  return dedupeSequential(pts);
+}
+
+function dedupeSequential(pts: LatLng[]): LatLng[] {
+  if (pts.length === 0) return pts;
+  const out: LatLng[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = out[out.length - 1];
+    if (Math.abs(prev.lat - pts[i].lat) > 1e-8 || Math.abs(prev.lng - pts[i].lng) > 1e-8) {
+      out.push(pts[i]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Downsample a dense track to ~targetPoints while preserving start/end
+ * and roughly uniform distance along the path.
+ */
+export function downsampleTrack(pts: LatLng[], targetPoints = IMPORT_TARGET_POINTS): LatLng[] {
+  if (pts.length <= targetPoints) return pts;
+  const total = polylineLength(pts);
+  if (total < 1) {
+    const step = Math.ceil(pts.length / targetPoints);
+    return pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+  }
+  const stepM = total / (targetPoints - 1);
+  const out: LatLng[] = [pts[0]];
+  let acc = 0;
+  let nextTarget = stepM;
+  for (let i = 1; i < pts.length - 1; i++) {
+    acc += haversineDistance(pts[i - 1], pts[i]);
+    if (acc >= nextTarget) {
+      out.push(pts[i]);
+      nextTarget += stepM;
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+export type ImportResult =
+  | { ok: true; points: LatLng[]; originalCount: number; downsampled: boolean }
+  | { ok: false; error: string };
+
+/** Unified import with size limits and downsampling */
+export async function importTrackFile(file: File): Promise<ImportResult> {
+  if (file.size > IMPORT_MAX_BYTES) {
+    return {
+      ok: false,
+      error: `Archivo demasiado grande (${(file.size / 1024 / 1024).toFixed(1)} MB). Máximo 8 MB.`,
+    };
+  }
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    return { ok: false, error: 'No se pudo leer el archivo.' };
+  }
+  if (!text || text.trim().length < 10) {
+    return { ok: false, error: 'El archivo está vacío o es inválido.' };
+  }
+
+  const name = file.name.toLowerCase();
+  let pts: LatLng[] = [];
+  try {
+    if (name.endsWith('.gpx') || text.includes('<gpx')) pts = parseGpx(text);
+    else if (name.endsWith('.kml') || text.includes('<kml')) pts = parseKml(text);
+    else if (
+      name.endsWith('.geojson') ||
+      name.endsWith('.json') ||
+      text.trim().startsWith('{') ||
+      text.trim().startsWith('[')
+    ) {
+      pts = parseGeoJson(text);
+    } else {
+      return { ok: false, error: 'Formato no soportado. Usa GPX, GeoJSON o KML.' };
+    }
+  } catch {
+    return { ok: false, error: 'Error al interpretar el archivo (JSON/XML inválido).' };
+  }
+
+  if (pts.length < 2) {
+    return { ok: false, error: 'No se encontró una geometría con al menos 2 puntos.' };
+  }
+  const originalCount = pts.length;
+  let downsampled = false;
+  if (pts.length > IMPORT_TARGET_POINTS) {
+    pts = downsampleTrack(pts, IMPORT_TARGET_POINTS);
+    downsampled = true;
+  }
+  return { ok: true, points: pts, originalCount, downsampled };
 }
 
 // Keep a thin mock for offline demos only (not used by default)

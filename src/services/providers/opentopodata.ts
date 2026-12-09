@@ -1,18 +1,9 @@
 import { LatLng, ElevationResult, ProviderMetadata } from '../../types';
 import { DemAdapter, ProviderError } from './types';
+import { createRequestSignal, enqueueProviderRequest } from '../../lib/rateLimiter';
 
 const BASE = 'https://api.opentopodata.org/v1';
 const MAX_PER_REQUEST = 100;
-const MIN_INTERVAL_MS = 1100; // respect ~1 req/s
-
-let lastCall = 0;
-
-async function rateLimit() {
-  const now = Date.now();
-  const wait = MIN_INTERVAL_MS - (now - lastCall);
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastCall = Date.now();
-}
 
 export class OpenTopoDataAdapter implements DemAdapter {
   id = 'opentopodata';
@@ -20,6 +11,7 @@ export class OpenTopoDataAdapter implements DemAdapter {
 
   constructor(dataset: string = 'srtm30m') {
     this.dataset = dataset;
+    this.id = dataset === 'eudem25m' ? 'opentopodata_eudem' : 'opentopodata';
   }
 
   getMetadata(): ProviderMetadata {
@@ -41,43 +33,58 @@ export class OpenTopoDataAdapter implements DemAdapter {
     };
   }
 
-  async checkAvailability(): Promise<boolean> {
+  async checkAvailability(signal?: AbortSignal): Promise<boolean> {
+    const req = createRequestSignal(8000, signal);
     try {
-      await rateLimit();
-      const res = await fetch(`${BASE}/srtm30m?locations=0,0`, {
-        signal: AbortSignal.timeout(8000),
-      });
+      const res = await enqueueProviderRequest(
+        this.id,
+        () => fetch(`${BASE}/srtm30m?locations=0,0`, { signal: req.signal }),
+        req.signal
+      );
       return res.ok;
     } catch {
       return false;
+    } finally {
+      req.cleanup();
     }
   }
 
-  async getElevation(lat: number, lng: number): Promise<number | null> {
-    const results = await this.getElevations([{ lat, lng }]);
+  async getElevation(lat: number, lng: number, signal?: AbortSignal): Promise<number | null> {
+    const results = await this.getElevations([{ lat, lng }], signal);
     return results[0]?.elevation ?? null;
   }
 
-  async getElevations(points: LatLng[]): Promise<ElevationResult[]> {
+  async getElevations(points: LatLng[], signal?: AbortSignal): Promise<ElevationResult[]> {
     if (points.length === 0) return [];
     const all: ElevationResult[] = [];
 
     for (let i = 0; i < points.length; i += MAX_PER_REQUEST) {
+      if (signal?.aborted) throw new ProviderError('Petición cancelada', 'aborted');
       const chunk = points.slice(i, i + MAX_PER_REQUEST);
       const locs = chunk.map((p) => `${p.lat},${p.lng}`).join('|');
-      await rateLimit();
 
+      const req = createRequestSignal(30000, signal);
       let res: Response;
       try {
-        res = await fetch(
-          `${BASE}/${this.dataset}?locations=${encodeURIComponent(locs)}&interpolation=bilinear`,
-          { signal: AbortSignal.timeout(30000) }
+        res = await enqueueProviderRequest(
+          this.id,
+          () =>
+            fetch(
+              `${BASE}/${this.dataset}?locations=${encodeURIComponent(locs)}&interpolation=bilinear`,
+              { signal: req.signal }
+            ),
+          req.signal
         );
       } catch (e) {
+        if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) {
+          throw new ProviderError('Petición cancelada', 'aborted');
+        }
         throw new ProviderError(
           'Open Topo Data: timeout o error de red',
           'timeout'
         );
+      } finally {
+        req.cleanup();
       }
 
       if (res.status === 429) {

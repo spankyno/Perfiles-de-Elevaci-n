@@ -3,13 +3,14 @@ import { LatLng, ElevationResult, ProviderMetadata } from '../../types';
 export interface DemAdapter {
   id: string;
   getMetadata(): ProviderMetadata;
-  checkAvailability(): Promise<boolean>;
-  getElevation(lat: number, lng: number): Promise<number | null>;
-  getElevations(points: LatLng[]): Promise<ElevationResult[]>;
+  checkAvailability(signal?: AbortSignal): Promise<boolean>;
+  getElevation(lat: number, lng: number, signal?: AbortSignal): Promise<number | null>;
+  getElevations(points: LatLng[], signal?: AbortSignal): Promise<ElevationResult[]>;
   /** Optional native profile endpoint (e.g. IGN elevationProfile) */
   getProfile?(
     waypoints: LatLng[],
-    sampleSeparationMeters: number
+    sampleSeparationMeters: number,
+    signal?: AbortSignal
   ): Promise<{
     points: ElevationResult[];
     distances?: number[];
@@ -27,6 +28,7 @@ export class ProviderError extends Error {
       | 'no_coverage'
       | 'invalid'
       | 'network'
+      | 'aborted'
       | 'unknown',
     public status?: number
   ) {
