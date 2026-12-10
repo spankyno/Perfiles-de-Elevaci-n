@@ -3,17 +3,30 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { MapView, type MapInteractionMode } from './components/MapView';
 import { ElevationChart } from './components/ElevationChart';
 import { StatsPanel } from './components/StatsPanel';
-import { ToolsModal } from './components/ToolsModal';
-import { DemComparisonModal } from './components/DemComparisonModal';
-import { AboutModal } from './components/AboutModal';
-import { SettingsModal } from './components/SettingsModal';
 import { HistoryPanel } from './components/HistoryPanel';
+import { Footer } from './components/Footer';
+
+const ToolsModal = lazy(() =>
+  import('./components/ToolsModal').then((m) => ({ default: m.ToolsModal }))
+);
+const DemComparisonModal = lazy(() =>
+  import('./components/DemComparisonModal').then((m) => ({ default: m.DemComparisonModal }))
+);
+const AboutModal = lazy(() =>
+  import('./components/AboutModal').then((m) => ({ default: m.AboutModal }))
+);
+const PrivacyModal = lazy(() =>
+  import('./components/PrivacyModal').then((m) => ({ default: m.PrivacyModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
 import {
   ElevationProfile,
   AnalysisQualityConfig,
@@ -135,6 +148,7 @@ export default function App() {
   const [isToolsOpen, setIsToolsOpen] = useState(false);
   const [isDemComparisonOpen, setIsDemComparisonOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [rangeStats, setRangeStats] = useState<ProfileStats | null>(null);
@@ -184,10 +198,10 @@ export default function App() {
     setLengthWarning(routeLengthWarning(polylineLength(waypoints)));
   }, [waypoints]);
 
-  const refreshHealth = useCallback(async (force = false) => {
+  const refreshHealth = useCallback(async (force = false, passive = false) => {
     setIsCheckingHealth(true);
     try {
-      const next = await checkAllProvidersHealth(force);
+      const next = await checkAllProvidersHealth(force, undefined, passive);
       setProviderHealth(next);
     } finally {
       setIsCheckingHealth(false);
@@ -195,12 +209,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void refreshHealth(false);
+    // Passive check deferred after initial paint so LCP/CWV and DEM quotas are never impacted
+    const timer = setTimeout(() => {
+      void refreshHealth(false, true);
+    }, 1200);
+    return () => clearTimeout(timer);
   }, [refreshHealth]);
 
   const handleGenerateProfile = useCallback(
-    async (routeName?: string, providerOverride?: string) => {
-      const wps = waypointsRef.current;
+    async (routeName?: string, providerOverride?: string, waypointsOverride?: LatLng[]) => {
+      const wps = waypointsOverride || waypointsRef.current;
       if (wps.length < 2) {
         setStatus('error');
         setStatusMessage('Añade al menos dos puntos (nueva traza o importación).');
@@ -282,6 +300,12 @@ export default function App() {
   const setWaypointsDebounced = useCallback(
     (updater: React.SetStateAction<LatLng[]>) => {
       setWaypoints(updater);
+      setActiveProfile(null);
+      setRangeStats(null);
+      setRangeSlopeDistribution(null);
+      setRangeKm(null);
+      setStatus('idle');
+      setStatusMessage('Trazado modificado — genera de nuevo el perfil.');
       scheduleDebouncedCancel();
     },
     [scheduleDebouncedCancel]
@@ -545,7 +569,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex flex-col lg:flex-row flex-1 overflow-hidden relative min-h-0">
+      <main className="flex flex-col lg:flex-row flex-1 overflow-hidden relative min-h-0">
         <div
           className={`w-full lg:w-96 flex flex-col overflow-hidden shrink-0 border-r border-slate-200 dark:border-slate-800 ${
             isDrawing ? 'hidden lg:flex max-h-[40vh] lg:max-h-none' : 'h-auto lg:h-full'
@@ -559,7 +583,7 @@ export default function App() {
               setSelectedProviderId={setSelectedProviderId}
               qualityConfig={qualityConfig}
               setQualityConfig={setQualityConfig}
-              onGenerateProfile={handleGenerateProfile}
+              onGenerateProfile={(name, wpsOverride) => void handleGenerateProfile(name, undefined, wpsOverride)}
               isCalculating={isCalculating}
               unitSystem={unitSystem}
               activeProfile={activeProfile}
@@ -573,7 +597,11 @@ export default function App() {
             />
             {!isDrawing && (
               <div className="px-4 pb-4">
-                <HistoryPanel onLoad={handleLoadHistory} refreshToken={historyRefresh} />
+                <HistoryPanel
+                  onLoad={handleLoadHistory}
+                  refreshToken={historyRefresh}
+                  unitSystem={unitSystem}
+                />
               </div>
             )}
           </div>
@@ -599,6 +627,8 @@ export default function App() {
               <ElevationChart
                 activeProfile={activeProfile}
                 unitSystem={unitSystem}
+                showSlopes={qualityConfig.showSlopes}
+                isDarkMode={isDarkMode}
                 onHoverPoint={setHoveredIndex}
                 isExpanded={isChartExpanded}
                 onToggleExpand={() => setIsChartExpanded(!isChartExpanded)}
@@ -608,6 +638,7 @@ export default function App() {
               <StatsPanel
                 activeProfile={activeProfile}
                 unitSystem={unitSystem}
+                showAdvancedStats={qualityConfig.showAdvancedStats}
                 rangeStats={rangeStats}
                 rangeSlopeDistribution={rangeSlopeDistribution}
                 rangeLabel={rangeLabel}
@@ -615,32 +646,60 @@ export default function App() {
             </>
           )}
         </div>
-      </div>
+      </main>
 
-      <ToolsModal
-        isOpen={isToolsOpen}
-        onClose={() => setIsToolsOpen(false)}
-        activeProfile={activeProfile}
-        chartExportRef={chartExportRef}
-        onImportFile={handleImportFile}
+      <Footer
+        onOpenAbout={() => setIsAboutOpen(true)}
+        onOpenPrivacy={() => setIsPrivacyOpen(true)}
       />
 
-      <DemComparisonModal
-        isOpen={isDemComparisonOpen}
-        onClose={() => setIsDemComparisonOpen(false)}
-        waypoints={waypoints}
-        qualityConfig={qualityConfig}
-        providerHealth={providerHealth}
-      />
+      <Suspense fallback={null}>
+        {isToolsOpen && (
+          <ToolsModal
+            isOpen={isToolsOpen}
+            onClose={() => setIsToolsOpen(false)}
+            activeProfile={activeProfile}
+            chartExportRef={chartExportRef}
+            onImportFile={handleImportFile}
+          />
+        )}
 
-      <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
+        {isDemComparisonOpen && (
+          <DemComparisonModal
+            isOpen={isDemComparisonOpen}
+            onClose={() => setIsDemComparisonOpen(false)}
+            waypoints={waypoints}
+            qualityConfig={qualityConfig}
+            providerHealth={providerHealth}
+            unitSystem={unitSystem}
+            isDarkMode={isDarkMode}
+          />
+        )}
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        unitSystem={unitSystem}
-        onToggleUnits={handleToggleUnits}
-      />
+        {isAboutOpen && (
+          <AboutModal
+            isOpen={isAboutOpen}
+            onClose={() => setIsAboutOpen(false)}
+            onOpenPrivacy={() => setIsPrivacyOpen(true)}
+          />
+        )}
+
+        {isPrivacyOpen && (
+          <PrivacyModal
+            isOpen={isPrivacyOpen}
+            onClose={() => setIsPrivacyOpen(false)}
+          />
+        )}
+
+        {isSettingsOpen && (
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            unitSystem={unitSystem}
+            onToggleUnits={handleToggleUnits}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

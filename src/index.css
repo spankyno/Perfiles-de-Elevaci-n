@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* Precision (+) crosshair cursor on the Leaflet map while drawing points */
 .leaflet-container.map-draw-mode,

@@ -81,16 +81,16 @@ Reglas de implementación:
 
 ---
 
-## Fase 5 — Comparador DEM y calidad
+## Fase 5 — Comparador DEM y calidad ✅
 
 | \# | Mejora | Estado |
 | --- | --- | --- |
-| 5.1 | Superponer curvas de varios DEM en el mismo gráfico | 🔲 |
-| 5.2 | Métricas de diferencia (Δ media, RMSE, máx.) | 🔲 |
-| 5.3 | Alineación por distancia acumulada al comparar | 🔲 |
-| 5.4 | Modo «mismo muestreo» entre proveedores | 🔲 |
+| 5.1 | Superponer curvas de varios DEM en el mismo gráfico | ✅ |
+| 5.2 | Métricas de diferencia (Δ media, RMSE, máx.) | ✅ |
+| 5.3 | Alineación por distancia acumulada al comparar | ✅ |
+| 5.4 | Modo «mismo muestreo» entre proveedores | ✅ |
 
-*Nota: el modal de comparación ya ejecuta análisis multi-proveedor y muestra tabla de estadísticas.*
+*Implementado en `src/lib/demComparison.ts`, `src/services/elevationService.ts` y `src/components/DemComparisonModal.tsx`.*
 
 ---
 
@@ -100,26 +100,29 @@ Reglas de implementación:
 | --- | --- | --- |
 | 6.1 | Tests manuales documentados | 🔲 |
 | 6.2 | README de limitaciones + checklist Cloudflare | ✅ parcial |
-| 6.3 | CI simple (`lint` + `build`) | 🔲 |
-| 6.4 | PWA opcional (UI + historial offline) | 🔲 |
-| 6.5 | Auditoría rápida: no hay secretos en el repo ni en el cliente | 🔲 (ligado a 4.6) |
+| 6.3 | CI simple (`lint` + `build`) | ⏸ descartado |
+| 6.4 | PWA opcional (UI + historial offline) | ⏸ pospuesto |
+| 6.5 | Auditoría rápida: no hay secretos en el repo ni en el cliente | ✅ (verificada en Fase 4.6) |
+| 6.6 | Coherencia visual completa en modo oscuro (paneles, modales y ECharts) | ✅ |
 
 ---
 
 ## Orden de implementación recomendado (restante)
 
 ```
-5.1–5.4 comparador visual + métricas de diferencia + alineación
 6.1 tests manuales documentados
-6.3 CI simple (lint + build)
-6.4 PWA opcional
 ```
 
 ---
 
-## Pospuesto / Descartado
+## Pospuesto / Descartado (no se va a implementar)
 
 - Exportación a PDF (3.3 — descartada; cubierta con PNG + XLSX + CSV/GPX/GeoJSON)
+- Edición avanzada de geometría sobre la polilínea del mapa (insertar vértices intermedios o borrado contextual)
+- Importación `.kmz` y separación de segmentos discontinuos en `MultiLineString`
+- Batería de tests automatizados (`vitest`) y CI simple (`6.3`)
+- Buscador geográfico / geocoding en el mapa
+- PWA opcional (`6.4`)
 - Cloudflare D1 / cuentas de usuario
 - OpenTopography de pago como dependencia principal
 - Rediseño visual de la UI
@@ -135,5 +138,5 @@ Reglas de implementación:
 | 2 | Análisis de tramos y suavizado visibles ✅ |
 | 3 | Exportar informe usable fuera de la app ✅ (PNG/XLSX/CSV/GPX/GeoJSON; PDF descartado) |
 | 4 | Varias sesiones al día sin agotar cuotas; **API keys solo en el servidor** ✅ |
-| 5 | Comparar DEM con números y curvas |
-| 6 | Desplegable, documentada y comprobable |
+| 5 | Comparar DEM con números y curvas ✅ |
+| 6 | Desplegable, documentada y comprobable (modo oscuro completo ✅; resto opcional descartado) |

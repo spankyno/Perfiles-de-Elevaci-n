@@ -172,11 +172,16 @@ export async function proxyProfile(
 
 export async function proxyHealth(
   force = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  passive = false
 ): Promise<{ checkedAt: string; providers: Record<string, ProviderHealth> } | null> {
   const req = createRequestSignal(10_000, signal);
   try {
-    const res = await fetch(`/api/health${force ? '?force=1' : ''}`, {
+    const qs = new URLSearchParams();
+    if (force) qs.set('force', '1');
+    if (passive) qs.set('passive', '1');
+    const query = qs.toString();
+    const res = await fetch(`/api/health${query ? `?${query}` : ''}`, {
       headers: { Accept: 'application/json' },
       signal: req.signal,
     });

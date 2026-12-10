@@ -17,5 +17,15 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          echarts: ['echarts'],
+          leaflet: ['leaflet'],
+          icons: ['lucide-react'],
+        },
+      },
+    },
   },
 });

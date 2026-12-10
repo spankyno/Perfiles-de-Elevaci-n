@@ -586,10 +586,33 @@ async function probe(
   }
 }
 
-async function handleHealth(env: Env, force: boolean) {
+async function handleHealth(env: Env, force: boolean, passive: boolean) {
   const now = Date.now();
   if (!force && cachedHealth && now - cachedHealth.checkedAt < HEALTH_CACHE_TTL_MS) {
     return cachedHealth;
+  }
+
+  const hasOtKey = Boolean(env.OPEN_TOPOGRAPHY_API_KEY && env.OPEN_TOPOGRAPHY_API_KEY.trim());
+
+  // Passive mode returns cached or server-configured status without burning upstream DEM quotas
+  if (passive && !force) {
+    return {
+      checkedAt: now,
+      providers: {
+        ign_mdt05: { status: 'active' as const },
+        opentopodata: { status: 'active' as const },
+        opentopodata_eudem: { status: 'active' as const },
+        openelevation: { status: 'active' as const },
+        free_elevation: { status: 'active' as const },
+        opentopography: hasOtKey
+          ? { status: 'active' as const, configured: true }
+          : {
+              status: 'offline' as const,
+              configured: false,
+              reason: 'Sin OPEN_TOPOGRAPHY_API_KEY en servidor',
+            },
+      },
+    };
   }
 
   const [ign, otd, oe, eu] = await Promise.all([
@@ -598,8 +621,6 @@ async function handleHealth(env: Env, force: boolean) {
     probe('openelevation', 'https://api.open-elevation.com/api/v1/lookup?locations=0,0'),
     probe('free_elevation', 'https://www.elevation-api.eu/v1/elevation/0/0?json', [200, 501]),
   ]);
-
-  const hasOtKey = Boolean(env.OPEN_TOPOGRAPHY_API_KEY && env.OPEN_TOPOGRAPHY_API_KEY.trim());
 
   cachedHealth = {
     checkedAt: now,
@@ -638,7 +659,8 @@ export async function onRequest(context: {
 
   if (subPath === 'health' && request.method === 'GET') {
     const force = url.searchParams.get('force') === '1';
-    const snapshot = await handleHealth(env, force);
+    const passive = url.searchParams.get('passive') === '1';
+    const snapshot = await handleHealth(env, force, passive);
     return jsonResponse(
       {
         ok: true,

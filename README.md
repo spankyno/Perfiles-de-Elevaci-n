@@ -19,7 +19,8 @@ Conserva la interfaz original (React + TypeScript + Vite + Tailwind + Leaflet + 
 - Mapa Leaflet (OSM / OpenTopoMap)
 - Importación GPX, GeoJSON, KML
 - Exportación CSV, GPX, GeoJSON, JSON completo, Excel (`.xlsx`) y PNG del gráfico
-- Comparador multi-DEM
+- Comparador multi-DEM visual y métrico (curvas superpuestas, alineación por distancia acumulada, Δ media, RMSE, dif. máx. y modo mismo muestreo)
+- Tema claro / oscuro completo (paneles, modales y gráficos ECharts)
 - Sin registro obligatorio y sin APIs de pago
 
 ## Requisitos
@@ -75,6 +76,7 @@ src/
     providers/            # Adaptadores DEM (DemAdapter)
   lib/
     geo.ts                # Haversine, muestreo adaptativo, stats, smoothing
+    demComparison.ts      # Alineación por distancia y métricas (Δ media, RMSE, máx.)
     elevationCache.ts     # Caché IndexedDB por punto (TTL 30 días)
     rateLimiter.ts        # Cola y rate-limit centralizados por proveedor
   App.tsx                 # Estado global y orquestación
@@ -106,4 +108,4 @@ Datos de elevación: sujetos a las condiciones de cada proveedor (IGN, OpenTopog
 
 ## Hoja de ruta
 
-Ver [ROADMAP.md](./ROADMAP.md). Las **Fases 1, 2, 3 y 4** están implementadas (persistencia, historial, visualización, exportación PNG/XLSX/CSV/GPX/GeoJSON, caché IndexedDB, cola/rate-limit, proxy Worker con protección de claves y health-checks; exportación PDF descartada).
+Ver [ROADMAP.md](./ROADMAP.md). Las **Fases 1, 2, 3, 4 y 5** junto con el soporte completo de modo oscuro están implementadas. Las mejoras adicionales descartadas (PDF, edición avanzada en polilínea, `.kmz`, tests automatizados/CI, geocoding y PWA) figuran documentadas en la sección «Pospuesto / Descartado» de `ROADMAP.md`.

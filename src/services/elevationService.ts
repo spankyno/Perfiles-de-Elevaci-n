@@ -192,9 +192,10 @@ function updateHealthEntry(id: string, patch: Partial<ProviderHealth>): void {
 /** Probe all providers (via /api/health first, with direct fallback in local Vite dev). */
 export async function checkAllProvidersHealth(
   force = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  passive = false
 ): Promise<Record<string, ProviderHealth>> {
-  const viaWorker = await proxyHealth(force, signal);
+  const viaWorker = await proxyHealth(force, signal, passive);
   if (viaWorker) {
     for (const [id, info] of Object.entries(viaWorker.providers)) {
       updateHealthEntry(id, info);
@@ -203,6 +204,20 @@ export async function checkAllProvidersHealth(
   }
 
   const now = new Date().toISOString();
+  // In passive startup mode without Worker, avoid burning public DEM quotas on page load
+  if (passive && !force) {
+    for (const id of ['ign_mdt05', 'opentopodata', 'opentopodata_eudem', 'openelevation', 'free_elevation']) {
+      updateHealthEntry(id, { status: 'active', checkedAt: now });
+    }
+    updateHealthEntry('opentopography', {
+      status: 'offline',
+      configured: false,
+      checkedAt: now,
+      reason: 'Requiere proxy /api/elevation con OPEN_TOPOGRAPHY_API_KEY',
+    });
+    return getProviderHealthSnapshot();
+  }
+
   const probeOne = async (id: string, adapter: DemAdapter) => {
     const t0 = performance.now();
     const ok = await adapter.checkAvailability(signal);
@@ -351,7 +366,8 @@ export async function generateProfile(
   waypointsList: LatLng[],
   providerId: string,
   qualityConfig: AnalysisQualityConfig,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sharedSamples?: LatLng[]
 ): Promise<ElevationProfile> {
   if (waypointsList.length < 2) {
     throw new ProviderError('Se necesitan al menos dos puntos', 'invalid');
@@ -409,8 +425,15 @@ export async function generateProfile(
   };
 
   try {
-    // Prefer native profile endpoint (IGN)
-    if (adapter.getProfile) {
+    if (sharedSamples && sharedSamples.length >= 2) {
+      samples = sharedSamples;
+      if (signal?.aborted) throw new ProviderError('Cancelado', 'aborted');
+      const r = await fetchElevationsWithCache(adapter, resolvedId, samples, signal);
+      elevations = r.elevations;
+      cacheStats = r.cacheStats;
+      apiRequests = r.apiRequests;
+      viaProxy = r.viaProxy;
+    } else if (adapter.getProfile) {
       try {
         const native = await tryNativeProfile();
         if (native && native.points.length > 0) {
@@ -621,22 +644,54 @@ export function formatCacheHint(stats: CacheStats): string {
 }
 
 
+export interface CompareProvidersOptions {
+  sameSampling?: boolean;
+  signal?: AbortSignal;
+}
+
 /** Compare same route across multiple providers */
 export async function compareProviders(
   waypoints: LatLng[],
   providerIds: string[],
-  qualityConfig: AnalysisQualityConfig
+  qualityConfig: AnalysisQualityConfig,
+  options?: CompareProvidersOptions | AbortSignal
 ): Promise<ElevationProfile[]> {
+  const signal = options instanceof AbortSignal ? options : options?.signal;
+  const sameSampling = options instanceof AbortSignal ? false : Boolean(options?.sameSampling);
+  const filteredIds = providerIds.filter((id) => id !== 'auto');
+  if (filteredIds.length === 0) return [];
+
+  const effectiveConfig: AnalysisQualityConfig = {
+    ...qualityConfig,
+    mode: qualityConfig.mode === 'custom' ? 'custom' : 'balanced',
+  };
+
+  let sharedSamples: LatLng[] | undefined;
+  if (sameSampling) {
+    const stepM = resolveSampleSeparation(effectiveConfig.mode, effectiveConfig.sampleSeparation);
+    const maxPoints = filteredIds.includes('opentopography')
+      ? 25
+      : filteredIds.some((id) => id.startsWith('opentopodata'))
+        ? 400
+        : 500;
+    sharedSamples = samplePolylineAdaptive(waypoints, stepM, { maxPoints });
+  }
+
   const results: ElevationProfile[] = [];
-  for (const id of providerIds) {
-    if (id === 'auto') continue;
+  for (const id of filteredIds) {
+    if (signal?.aborted) break;
     try {
-      const p = await generateProfile(`Comparación · ${id}`, waypoints, id, {
-        ...qualityConfig,
-        mode: qualityConfig.mode === 'custom' ? 'custom' : 'balanced',
-      });
+      const p = await generateProfile(
+        `Comparación · ${id}`,
+        waypoints,
+        id,
+        effectiveConfig,
+        signal,
+        sharedSamples
+      );
       results.push(p);
     } catch (e) {
+      if (signal?.aborted) break;
       console.warn(`Comparison failed for ${id}`, e);
     }
   }
@@ -756,15 +811,25 @@ export const IMPORT_MAX_BYTES = 8 * 1024 * 1024; // 8 MB
 export const IMPORT_MAX_POINTS = 5000;
 export const IMPORT_TARGET_POINTS = 400;
 
+function isValidCoord(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
 /** Extract lat/lon from a GPX point tag regardless of attribute order */
 function gpxLatLng(tag: string): LatLng | null {
-  const latM = /\blat=["']([-\d.]+)["']/i.exec(tag);
-  const lonM = /\blon=["']([-\d.]+)["']/i.exec(tag);
+  const latM = /\blat=["']([-+\d.eE]+)["']/i.exec(tag);
+  const lonM = /\blon=["']([-+\d.eE]+)["']/i.exec(tag);
   if (!latM || !lonM) return null;
   const lat = parseFloat(latM[1]);
   const lng = parseFloat(lonM[1]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  if (!isValidCoord(lat, lng)) return null;
   return { lat, lng };
 }
 
@@ -802,10 +867,10 @@ export function parseGeoJson(text: string): LatLng[] {
   const addLine = (coords: unknown) => {
     if (!Array.isArray(coords)) return;
     for (const c of coords) {
-      if (Array.isArray(c) && c.length >= 2 && typeof c[0] === 'number') {
+      if (Array.isArray(c) && c.length >= 2 && typeof c[0] === 'number' && typeof c[1] === 'number') {
         const lng = Number(c[0]);
         const lat = Number(c[1]);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) pts.push({ lat, lng });
+        if (isValidCoord(lat, lng)) pts.push({ lat, lng });
       }
     }
   };
@@ -822,8 +887,10 @@ export function parseGeoJson(text: string): LatLng[] {
         }
         break;
       case 'Point': {
-        const c = g.coordinates as number[];
-        if (Array.isArray(c) && c.length >= 2) pts.push({ lat: c[1], lng: c[0] });
+        const c = g.coordinates as unknown[];
+        if (Array.isArray(c) && c.length >= 2 && typeof c[0] === 'number' && typeof c[1] === 'number') {
+          if (isValidCoord(c[1], c[0])) pts.push({ lat: c[1], lng: c[0] });
+        }
         break;
       }
       case 'MultiPoint':
@@ -862,7 +929,7 @@ export function parseKml(text: string): LatLng[] {
       if (parts.length >= 2) {
         const lng = parseFloat(parts[0]);
         const lat = parseFloat(parts[1]);
-        if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90) {
+        if (isValidCoord(lat, lng)) {
           pts.push({ lat, lng });
         }
       }

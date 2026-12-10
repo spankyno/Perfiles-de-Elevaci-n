@@ -1,19 +1,154 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Elevation Profile Studio — Professional GIS Topographic Analysis</title>
-    <meta name="description" content="Professional GIS web application for generating, visualizing, and analyzing topographic profiles from Digital Elevation Models (DEM)." />
-    <meta property="og:title" content="Elevation Profile Studio" />
-    <meta property="og:description" content="Professional GIS web application for generating, visualizing, and analyzing topographic profiles from DEM." />
+    <meta name="google-site-verification" content="fK2gZcSYwHHPqDFWdIB5WD1eVONqa6kwIFqkRDRyX4g" />
+
+    <title>Elevation Profile Studio — Perfiles Topográficos y Análisis Altimétrico GIS</title>
+    <meta
+      name="description"
+      content="Genera, analiza, compara y exporta perfiles topográficos reales a partir de modelos digitales de elevación (IGN MDT05, EU-DEM, SRTM). Importa GPX, GeoJSON y KML y exporta en XLSX, PNG, GPX, GeoJSON y CSV."
+    />
+    <meta
+      name="keywords"
+      content="perfil topográfico, perfil altimétrico, elevación rutas, DEM, MDT05, IGN, SRTM, EU-DEM, GPX, GeoJSON, KML, GIS, desnivel acumulado"
+    />
+    <meta name="author" content="Aitor Sánchez Gutiérrez" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#2563eb" />
+    <link rel="canonical" href="https://perfil-elevacion.pages.dev/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- Open Graph -->
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="es_ES" />
+    <meta property="og:site_name" content="Elevation Profile Studio" />
+    <meta property="og:title" content="Elevation Profile Studio — Perfiles Topográficos y Análisis Altimétrico GIS" />
+    <meta
+      property="og:description"
+      content="Analiza, visualiza y comparte el perfil de elevación de tus rutas con modelos digitales reales (IGN MDT05, EU-DEM, SRTM). Comparador multi-DEM y exportación a XLSX, PNG, GPX y GeoJSON."
+    />
+    <meta property="og:url" content="https://perfil-elevacion.pages.dev/" />
+    <meta property="og:image" content="https://perfil-elevacion.pages.dev/og-image.png" />
+    <meta property="og:image:secure_url" content="https://perfil-elevacion.pages.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Elevation Profile Studio — Analiza, visualiza y comparte el perfil de elevación de tus rutas" />
+
+    <!-- Twitter Cards -->
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <meta name="twitter:title" content="Elevation Profile Studio — Perfiles Topográficos GIS" />
+    <meta
+      name="twitter:description"
+      content="Perfiles de elevación precisos con modelos DEM reales, estadísticas detalladas, comparador multi-DEM y exportación a XLSX, PNG, GPX, KML y GeoJSON."
+    />
+    <meta name="twitter:image" content="https://perfil-elevacion.pages.dev/og-image.png" />
+    <meta name="twitter:image:alt" content="Elevation Profile Studio — Vista previa del visor topográfico" />
+
+    <!-- Resource hints (ligeros para Core Web Vitals sin consumir cuotas DEM) -->
+    <link rel="preconnect" href="https://unpkg.com" crossorigin />
+    <link rel="dns-prefetch" href="https://a.tile.opentopomap.org" />
+    <link rel="dns-prefetch" href="https://tile.openstreetmap.org" />
+
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+
+    <!-- Datos estructurados Schema.org -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "@id": "https://perfil-elevacion.pages.dev/#app",
+            "name": "Elevation Profile Studio",
+            "url": "https://perfil-elevacion.pages.dev/",
+            "description": "Aplicación web GIS gratuita para generar, visualizar, comparar y exportar perfiles topográficos reales a partir de modelos digitales de elevación (IGN MDT05, EU-DEM, SRTM).",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "Web",
+            "inLanguage": "es",
+            "isAccessibleForFree": true,
+            "image": "https://perfil-elevacion.pages.dev/og-image.png",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "EUR"
+            },
+            "featureList": [
+              "Cálculo de perfiles altimétricos con IGN MDT05 (5 m), EU-DEM (25 m) y SRTM (30 m)",
+              "Selección automática de proveedor DEM según geografía",
+              "Comparador multi-DEM con alineación por distancia y métricas RMSE y delta",
+              "Importación de rutas GPX, GeoJSON y KML",
+              "Exportación a Excel (.xlsx), PNG, GPX, GeoJSON, CSV y JSON"
+            ],
+            "author": {
+              "@id": "https://aitorsanchez.pages.dev/#author"
+            },
+            "publisher": {
+              "@id": "https://aitorsanchez.pages.dev/#author"
+            },
+            "mainEntityOfPage": "https://perfil-elevacion.pages.dev/"
+          },
+          {
+            "@type": "Person",
+            "@id": "https://aitorsanchez.pages.dev/#author",
+            "name": "Aitor Sánchez Gutiérrez",
+            "url": "https://aitorsanchez.pages.dev",
+            "sameAs": [
+              "https://aitorsanchez.pages.dev",
+              "https://aitorhub.vercel.app/"
+            ],
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "customer support",
+              "url": "https://aitorsanchez.pages.dev/contacto"
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://perfil-elevacion.pages.dev/#website",
+            "name": "Elevation Profile Studio",
+            "url": "https://perfil-elevacion.pages.dev/",
+            "inLanguage": "es",
+            "publisher": {
+              "@id": "https://aitorsanchez.pages.dev/#author"
+            }
+          }
+        ]
+      }
+    </script>
+
+    <!-- Seguimiento analítico privado -->
+    <script
+      src="https://aitors-hub-dashboard.asanchezgu.workers.dev/tracker.js"
+      data-app="perfil-altimetrico"
+      data-key="ak_9170e38bff8c4a08a5f238af10bb1136"
+      async
+    ></script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:2rem auto;padding:1rem;font-family:system-ui,sans-serif;line-height:1.6">
+        <h1>Elevation Profile Studio — Análisis Topográfico GIS</h1>
+        <p>
+          Herramienta web gratuita para generar perfiles de elevación reales sobre mapas topográficos,
+          comparar modelos digitales del terreno (IGN MDT05, EU-DEM, SRTM) y exportar informes en
+          Excel (.xlsx), PNG, GPX, GeoJSON y CSV.
+        </p>
+        <p>
+          Autor: Aitor Sánchez Gutiérrez ·
+          <a href="https://aitorsanchez.pages.dev">Blog</a> ·
+          <a href="https://aitorsanchez.pages.dev/contacto">Contacto</a>
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

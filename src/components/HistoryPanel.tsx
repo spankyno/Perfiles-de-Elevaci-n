@@ -22,14 +22,22 @@ import {
   type HistoryEntry,
 } from '../lib/storage';
 
+import { UnitSystem } from '../types';
+
 interface HistoryPanelProps {
   onLoad: (entry: HistoryEntry) => void;
   refreshToken?: number;
+  unitSystem?: UnitSystem;
 }
 
-export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken = 0 }) => {
+export const HistoryPanel: React.FC<HistoryPanelProps> = ({
+  onLoad,
+  refreshToken = 0,
+  unitSystem = 'metric',
+}) => {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<HistoryEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -42,13 +50,19 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
     } catch {
       setItems([]);
     } finally {
+      setLoaded(true);
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (open) void reload();
-  }, [open, refreshToken, reload]);
+    void reload();
+  }, [refreshToken, reload]);
+
+  const distUnit = unitSystem === 'imperial' ? 'mi' : 'km';
+  const distFactor = unitSystem === 'imperial' ? 0.621371 : 1;
+  const eleUnit = unitSystem === 'imperial' ? 'ft' : 'm';
+  const eleFactor = unitSystem === 'imperial' ? 3.28084 : 1;
 
   const handleDelete = async (id: string) => {
     if (!confirm('¿Eliminar este perfil del historial local?')) return;
@@ -75,15 +89,15 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
   };
 
   return (
-    <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+    <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between p-3.5 bg-slate-50/80 hover:bg-slate-100/80 transition-colors text-left font-semibold text-slate-800 text-xs uppercase tracking-wider cursor-pointer"
+        className="w-full flex items-center justify-between p-3.5 bg-slate-50/80 dark:bg-slate-800/70 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors text-left font-semibold text-slate-800 dark:text-slate-100 text-xs uppercase tracking-wider cursor-pointer"
       >
         <div className="flex items-center gap-2">
-          <History className="w-4 h-4 text-blue-600" />
-          <span>Historial local ({items.length || '…'})</span>
+          <History className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          <span>Historial local ({loaded ? items.length : '…'})</span>
         </div>
         {open ? (
           <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -93,13 +107,13 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
       </button>
 
       {open && (
-        <div className="p-3 border-t border-slate-100 space-y-2 max-h-64 overflow-y-auto text-xs">
+        <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2 max-h-64 overflow-y-auto text-xs">
           <div className="flex items-center justify-between mb-1">
-            <span className="text-slate-500">Guardado en este navegador (IndexedDB)</span>
+            <span className="text-slate-500 dark:text-slate-400">Guardado en este navegador (IndexedDB)</span>
             <button
               type="button"
               onClick={() => void reload()}
-              className="p-1 text-slate-400 hover:text-blue-600 cursor-pointer"
+              className="p-1 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
               title="Actualizar"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -111,7 +125,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
           )}
 
           {!loading && items.length === 0 && (
-            <p className="text-slate-400 py-3 text-center">
+            <p className="text-slate-400 dark:text-slate-500 py-3 text-center">
               Aún no hay perfiles guardados. Se añaden automáticamente al generar un análisis.
             </p>
           )}
@@ -119,12 +133,12 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
           {items.map((entry) => (
             <div
               key={entry.id}
-              className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/80 space-y-1.5"
+              className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 space-y-1.5"
             >
               {editingId === entry.id ? (
                 <div className="flex gap-1">
                   <input
-                    className="flex-1 px-2 py-1 border border-slate-200 rounded text-xs"
+                    className="flex-1 px-2 py-1 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded text-xs"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     onKeyDown={(e) => {
@@ -142,22 +156,22 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
                   </button>
                 </div>
               ) : (
-                <div className="font-medium text-slate-800 truncate" title={entry.name}>
+                <div className="font-medium text-slate-800 dark:text-slate-100 truncate" title={entry.name}>
                   {entry.name}
                 </div>
               )}
 
-              <div className="text-[11px] text-slate-500 space-y-0.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
                 <div>
                   {entry.providerName || entry.providerId}
                   {entry.modelResolution ? ` · ${entry.modelResolution}` : ''}
                 </div>
                 <div className="font-mono">
-                  {entry.statsSummary.totalDistance.toFixed(1)} km · +
-                  {Math.round(entry.statsSummary.elevationGain)} m / −
-                  {Math.round(entry.statsSummary.elevationLoss)} m
+                  {(entry.statsSummary.totalDistance * distFactor).toFixed(1)} {distUnit} · +
+                  {Math.round(entry.statsSummary.elevationGain * eleFactor)} {eleUnit} / −
+                  {Math.round(entry.statsSummary.elevationLoss * eleFactor)} {eleUnit}
                 </div>
-                <div className="text-slate-400">
+                <div className="text-slate-400 dark:text-slate-500">
                   {new Date(entry.updatedAt).toLocaleString()}
                 </div>
               </div>
@@ -175,7 +189,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
                 <button
                   type="button"
                   onClick={() => startRename(entry)}
-                  className="p-1.5 text-slate-500 hover:text-blue-600 rounded cursor-pointer"
+                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 rounded cursor-pointer"
                   title="Renombrar"
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -183,7 +197,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
                 <button
                   type="button"
                   onClick={() => void handleDuplicate(entry.id)}
-                  className="p-1.5 text-slate-500 hover:text-blue-600 rounded cursor-pointer"
+                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 rounded cursor-pointer"
                   title="Duplicar"
                 >
                   <Copy className="w-3.5 h-3.5" />
@@ -191,7 +205,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ onLoad, refreshToken
                 <button
                   type="button"
                   onClick={() => void handleDelete(entry.id)}
-                  className="p-1.5 text-slate-500 hover:text-rose-600 rounded cursor-pointer"
+                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded cursor-pointer"
                   title="Eliminar"
                 >
                   <Trash2 className="w-3.5 h-3.5" />

@@ -25,6 +25,8 @@ export interface ChartExportApi {
 interface ElevationChartProps {
   activeProfile: ElevationProfile | null;
   unitSystem: UnitSystem;
+  showSlopes?: boolean;
+  isDarkMode?: boolean;
   onHoverPoint: (index: number | null) => void;
   isExpanded: boolean;
   onToggleExpand: () => void;
@@ -35,6 +37,8 @@ interface ElevationChartProps {
 export const ElevationChart: React.FC<ElevationChartProps> = ({
   activeProfile,
   unitSystem,
+  showSlopes = true,
+  isDarkMode = false,
   onHoverPoint,
   isExpanded,
   onToggleExpand,
@@ -45,8 +49,10 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
   const chartInstanceRef = useRef<echarts.ECharts | null>(null);
   const onHoverRef = useRef(onHoverPoint);
   const onRangeRef = useRef(onRangeStats);
+  const isDarkRef = useRef(isDarkMode);
   onHoverRef.current = onHoverPoint;
   onRangeRef.current = onRangeStats;
+  isDarkRef.current = isDarkMode;
 
   const [showSmoothed, setShowSmoothed] = useState(true);
   const [showOriginal, setShowOriginal] = useState(true);
@@ -150,7 +156,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
             const url = c.getDataURL({
               type: 'png',
               pixelRatio: 2,
-              backgroundColor: '#ffffff',
+              backgroundColor: isDarkRef.current ? '#0f172a' : '#ffffff',
             });
             const a = document.createElement('a');
             a.href = url;
@@ -182,11 +188,12 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
       (chart as echarts.ECharts & { __profile?: ElevationProfile }).__profile = undefined;
       chart.setOption(
         {
+          backgroundColor: 'transparent',
           title: {
             text: 'Genera un perfil para ver el gráfico de elevación',
             left: 'center',
             top: 'center',
-            textStyle: { color: '#94a3b8', fontSize: 13, fontWeight: 'normal' },
+            textStyle: { color: isDarkMode ? '#64748b' : '#94a3b8', fontSize: 13, fontWeight: 'normal' },
           },
           series: [],
           xAxis: { show: false },
@@ -204,11 +211,14 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
 
     const unitFactor = unitSystem === 'imperial' ? 3.28084 : 1;
     const unitLabel = unitSystem === 'imperial' ? 'ft' : 'm';
+    const dFactor = unitSystem === 'imperial' ? 0.621371 : 1;
+    const dUnit = unitSystem === 'imperial' ? 'mi' : 'km';
 
     const distances = activeProfile.points.map((p) => p.distance);
     const elevations = activeProfile.points.map((p) =>
       Math.round(p.elevation * unitFactor * 10) / 10
     );
+    const slopes = activeProfile.points.map((p) => Math.round(p.slope * 10) / 10);
 
     const smoothedSrc =
       activeProfile.smoothedPoints && activeProfile.smoothedPoints.length === activeProfile.points.length
@@ -292,17 +302,39 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
       });
     }
 
+    if (showSlopes) {
+      series.push({
+        name: 'Pendiente (%)',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbol: 'none',
+        sampling: 'lttb',
+        itemStyle: { color: '#9333ea' },
+        lineStyle: { width: 1.2, opacity: 0.45, type: 'dashed' },
+        data: slopes,
+      });
+    }
+
+    const axisText = isDarkMode ? '#94a3b8' : '#64748b';
+    const axisLine = isDarkMode ? '#334155' : '#cbd5e1';
+    const splitLine = isDarkMode ? '#1e293b' : '#f1f5f9';
+
     chart.setOption(
       {
+        backgroundColor: 'transparent',
         title: { show: false },
         legend: {
           show: series.length > 1,
           top: 0,
           right: 80,
-          textStyle: { fontSize: 11 },
+          textStyle: { fontSize: 11, color: isDarkMode ? '#cbd5e1' : '#334155' },
         },
         tooltip: {
           trigger: 'axis',
+          backgroundColor: isDarkMode ? '#0f172a' : '#ffffff',
+          borderColor: isDarkMode ? '#334155' : '#e2e8f0',
+          textStyle: { color: isDarkMode ? '#f1f5f9' : '#0f172a', fontSize: 11 },
           axisPointer: { type: 'cross', label: { backgroundColor: '#1e293b', fontSize: 11 } },
           formatter: (params: unknown) => {
             const arr = params as { dataIndex: number; seriesName: string; value: number }[];
@@ -312,13 +344,15 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
             if (!point) return '';
             const smoothPt = smoothedSrc?.[dataIndex];
             let html = `<div style="font-size:11px;padding:4px">
-              <b>Distancia:</b> ${point.distance.toFixed(2)} km<br/>
+              <b>Distancia:</b> ${(point.distance * dFactor).toFixed(2)} ${dUnit}<br/>
               <b>Altitud:</b> ${Math.round(point.elevation * unitFactor)} ${unitLabel}<br/>`;
             if (smoothPt && showSmoothed) {
               html += `<b>Suavizado:</b> ${Math.round(smoothPt.elevation * unitFactor)} ${unitLabel}<br/>`;
             }
-            html += `<b>Pendiente:</b> ${point.slope.toFixed(1)}%<br/>
-              <span style="color:#64748b;font-size:10px">${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}</span>
+            if (showSlopes) {
+              html += `<b>Pendiente:</b> ${point.slope.toFixed(1)}%<br/>`;
+            }
+            html += `<span style="color:${isDarkMode ? '#94a3b8' : '#64748b'};font-size:10px">${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}</span>
             </div>`;
             return html;
           },
@@ -339,6 +373,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
           right: 8,
           top: 0,
           itemSize: 14,
+          iconStyle: { borderColor: axisText },
           feature: {
             brush: {
               type: ['lineX', 'clear'],
@@ -349,31 +384,44 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
             },
           },
         },
-        grid: { top: 36, bottom: 36, left: 55, right: 24, containLabel: false },
+        grid: { top: 36, bottom: 36, left: 55, right: showSlopes ? 46 : 24, containLabel: false },
         xAxis: {
           type: 'category',
           boundaryGap: false,
           data: distances,
-          axisLine: { lineStyle: { color: '#cbd5e1' } },
+          axisLine: { lineStyle: { color: axisLine } },
           axisLabel: {
-            formatter: (val: string) => `${Number(val).toFixed(1)} km`,
+            formatter: (val: string) => `${(Number(val) * dFactor).toFixed(1)} ${dUnit}`,
             fontSize: 10,
-            color: '#64748b',
+            color: axisText,
           },
-          splitLine: { show: true, lineStyle: { color: '#f1f5f9' } },
+          splitLine: { show: true, lineStyle: { color: splitLine } },
         },
-        yAxis: {
-          type: 'value',
-          min: Math.floor(minEle * 0.95),
-          max: Math.ceil(maxEle * 1.05),
-          axisLine: { show: true, lineStyle: { color: '#cbd5e1' } },
-          axisLabel: {
-            formatter: (val: number) => `${val} ${unitLabel}`,
-            fontSize: 10,
-            color: '#64748b',
+        yAxis: [
+          {
+            type: 'value',
+            min: Math.floor(minEle * 0.95),
+            max: Math.ceil(maxEle * 1.05),
+            axisLine: { show: true, lineStyle: { color: axisLine } },
+            axisLabel: {
+              formatter: (val: number) => `${val} ${unitLabel}`,
+              fontSize: 10,
+              color: axisText,
+            },
+            splitLine: { show: true, lineStyle: { color: splitLine } },
           },
-          splitLine: { show: true, lineStyle: { color: '#f1f5f9' } },
-        },
+          {
+            type: 'value',
+            show: showSlopes,
+            axisLine: { show: false },
+            axisLabel: {
+              formatter: (val: number) => `${val}%`,
+              fontSize: 10,
+              color: isDarkMode ? '#c084fc' : '#9333ea',
+            },
+            splitLine: { show: false },
+          },
+        ],
         dataZoom: [{ type: 'inside', start: 0, end: 100 }],
         series,
       },
@@ -381,7 +429,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
     );
 
     chart.resize();
-  }, [activeProfile, unitSystem, showOriginal, showSmoothed]);
+  }, [activeProfile, unitSystem, showOriginal, showSmoothed, showSlopes, isDarkMode]);
 
   useEffect(() => {
     chartInstanceRef.current?.resize();
@@ -402,22 +450,22 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
 
   return (
     <div
-      className={`bg-white border-t border-slate-200 flex flex-col transition-all duration-300 relative shrink-0 ${
+      className={`bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col transition-all duration-300 relative shrink-0 ${
         isExpanded ? 'h-[500px]' : 'h-64'
       }`}
     >
-      <div className="flex items-center justify-between px-4 py-2 bg-slate-50 border-b border-slate-100 select-none gap-2 flex-wrap">
+      <div className="flex items-center justify-between px-4 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-100 dark:border-slate-800 select-none gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
             Perfil topográfico
           </span>
           {activeProfile && (
-            <span className="text-[11px] px-2 py-0.5 bg-blue-50 text-blue-700 rounded-md font-medium border border-blue-200/60 truncate max-w-[180px]">
+            <span className="text-[11px] px-2 py-0.5 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 rounded-md font-medium border border-blue-200/60 dark:border-blue-800/60 truncate max-w-[180px]">
               {activeProfile.name}
             </span>
           )}
           {rangeLabel && (
-            <span className="text-[11px] px-2 py-0.5 bg-amber-50 text-amber-800 rounded-md font-medium border border-amber-200/60 truncate">
+            <span className="text-[11px] px-2 py-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 rounded-md font-medium border border-amber-200/60 dark:border-amber-800/60 truncate">
               {rangeLabel}
             </span>
           )}
@@ -426,18 +474,18 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
         <div className="flex items-center gap-2">
           {activeProfile && (
             <>
-              <label className="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
+              <label className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={showOriginal}
                   onChange={(e) => setShowOriginal(e.target.checked)}
-                  className="rounded border-slate-300"
+                  className="rounded border-slate-300 dark:border-slate-600"
                 />
                 Original
               </label>
               <label
                 className={`flex items-center gap-1 text-[11px] cursor-pointer ${
-                  hasSmoothed ? 'text-slate-600' : 'text-slate-400'
+                  hasSmoothed ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400 dark:text-slate-500'
                 }`}
                 title={
                   hasSmoothed
@@ -450,7 +498,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
                   checked={showSmoothed && hasSmoothed}
                   disabled={!hasSmoothed}
                   onChange={(e) => setShowSmoothed(e.target.checked)}
-                  className="rounded border-slate-300"
+                  className="rounded border-slate-300 dark:border-slate-600"
                 />
                 Suavizado
               </label>
@@ -464,7 +512,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
               setRangeInfo(null);
               onRangeRef.current?.(null);
             }}
-            className="p-1.5 hover:bg-slate-200 rounded text-slate-600 cursor-pointer"
+            className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-slate-600 dark:text-slate-300 cursor-pointer"
             title="Restablecer zoom y selección"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -472,7 +520,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
           <button
             type="button"
             onClick={onToggleExpand}
-            className="p-1.5 hover:bg-slate-200 rounded text-slate-600 cursor-pointer"
+            className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-slate-600 dark:text-slate-300 cursor-pointer"
             title={isExpanded ? 'Reducir' : 'Ampliar'}
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -481,7 +529,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
       </div>
 
       <div ref={chartRef} className="w-full flex-1 min-h-0" />
-      <p className="absolute bottom-1 left-2 text-[10px] text-slate-400 pointer-events-none">
+      <p className="absolute bottom-1 left-2 text-[10px] text-slate-400 dark:text-slate-500 pointer-events-none">
         Herramienta «Seleccionar tramo» en la esquina del gráfico para estadísticas de un intervalo
       </p>
     </div>

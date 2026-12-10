@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://perfil-elevacion.pages.dev/sitemap.xml
