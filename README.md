@@ -18,7 +18,7 @@ Conserva la interfaz original (React + TypeScript + Vite + Tailwind + Leaflet + 
 - Gráfico ECharts sincronizado con el mapa
 - Mapa Leaflet (OSM / OpenTopoMap)
 - Importación GPX, GeoJSON, KML
-- Exportación CSV, GPX, GeoJSON, JSON completo, Excel (`.xlsx`) y PNG del gráfico
+- Exportación CSV, GPX, GeoJSON, JSON completo, Excel (`.xlsx`) y PNG del gráfico. CSV, XLSX, GeoJSON y JSON incluyen por cada punto su distancia desde el origen (`distance_km`/`distance_m`) y su altitud (`elevation_m`), además de los valores totales
 - Comparador multi-DEM visual y métrico (curvas superpuestas, alineación por distancia acumulada, Δ media, RMSE, dif. máx. y modo mismo muestreo)
 - Tema claro / oscuro completo (paneles, modales y gráficos ECharts)
 - Sin registro obligatorio y sin APIs de pago

@@ -34,7 +34,7 @@ import { OpenElevationAdapter } from './providers/openelevation';
 import { ElevationApiEuAdapter } from './providers/elevationapi';
 import { OpenTopographyAdapter } from './providers/opentopography';
 import { proxyElevations, proxyHealth, proxyProfile } from './proxyClient';
-import { escapeXml, neutralizeCsvValue } from '../lib/textSafety';
+import { escapeXml } from '../lib/textSafety';
 
 export const DEM_PROVIDERS: DemProvider[] = [
   {
@@ -706,29 +706,21 @@ export async function compareProviders(
 
 // ---- Exports ----
 
+/**
+ * CSV tabular: cabecera maquina-legible en la primera fila y una fila por
+ * punto de la traza, con su distancia respecto al origen y su altitud.
+ * Columnas: index,distance_km,distance_m,elevation_m,lat,lng,slope_pct
+ * (distance_km/distance_m = distancia acumulada desde el origen;
+ *  elevation_m = altitud del punto en metros). Los valores totales se
+ * conservan en XLSX (hoja Estadisticas), JSON (summary) y GeoJSON
+ * (properties), porque unas lineas de metadatos previas romperian la
+ * lectura tabular directa del CSV.
+ */
 export function exportToCsv(profile: ElevationProfile): string {
-  // Re-export rich CSV with metadata comments
-  const meta = [
-    `# Elevation Profile Studio`,
-    `# name: ${neutralizeCsvValue(profile.name)}`,
-    `# createdAt: ${profile.createdAt}`,
-    `# providerId: ${profile.providerId}`,
-    `# providerName: ${neutralizeCsvValue(profile.providerName ?? '')}`,
-    `# model: ${neutralizeCsvValue(profile.modelName ?? '')}`,
-    `# modelResolution: ${neutralizeCsvValue(profile.modelResolution ?? '')}`,
-    `# sampleSeparationM: ${profile.sampleSeparationM ?? ''}`,
-    `# sampleCount: ${profile.sampleCount ?? profile.points.length}`,
-    `# quality: ${profile.quality}`,
-    `# totalDistanceKm: ${profile.stats.totalDistance}`,
-    `# elevationGainM: ${profile.stats.elevationGain}`,
-    `# elevationLossM: ${profile.stats.elevationLoss}`,
-    `# minElevationM: ${profile.stats.minElevation}`,
-    `# maxElevationM: ${profile.stats.maxElevation}`,
-  ];
-  const lines = [...meta, 'index,distance_km,elevation_m,lat,lng,slope_pct'];
+  const lines = ['index,distance_km,distance_m,elevation_m,lat,lng,slope_pct'];
   profile.points.forEach((p, i) => {
     lines.push(
-      `${i},${p.distance.toFixed(4)},${p.elevation.toFixed(2)},${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.slope.toFixed(2)}`
+      `${i},${p.distance.toFixed(4)},${(p.distance * 1000).toFixed(1)},${p.elevation.toFixed(2)},${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.slope.toFixed(2)}`
     );
   });
   return lines.join('\n');
@@ -760,7 +752,19 @@ ${pts}
 </gpx>`;
 }
 
+/**
+ * GeoJSON: un unico Feature LineString con coordenadas [lng, lat, altitud_m].
+ * Los valores por punto van en properties como arrays alineados indice a
+ * indice con geometry.coordinates: distances_km[i], distances_m[i] y
+ * elevations_m[i] corresponden a coordinates[i]. Se evita un Feature Point
+ * por nodo porque el importador de la propia app (parseGeoJson) recogería
+ * tambien esos puntos y duplicaria la traza al reimportar el archivo; con
+ * arrays, el roundtrip reproduce exactamente la LineString original y las
+ * herramientas GIS leen un GeoJSON valido estandar. Los totales se
+ * conservan en properties (totalDistanceKm, elevationGainM, ...).
+ */
 export function exportToGeoJson(profile: ElevationProfile): string {
+  const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
   return JSON.stringify(
     {
       type: 'FeatureCollection',
@@ -775,6 +779,7 @@ export function exportToGeoJson(profile: ElevationProfile): string {
             resolution: profile.modelResolution,
             sampleSeparationM: profile.sampleSeparationM,
             sampleCount: profile.sampleCount,
+            pointCount: profile.points.length,
             quality: profile.quality,
             totalDistanceKm: profile.stats.totalDistance,
             elevationGainM: profile.stats.elevationGain,
@@ -788,6 +793,11 @@ export function exportToGeoJson(profile: ElevationProfile): string {
             responseMs: profile.responseMs,
             createdAt: profile.createdAt,
             software: 'Elevation Profile Studio',
+            units: { distance: 'km', distance_m: 'm', elevation: 'm' },
+            // Alineados indice a indice con geometry.coordinates.
+            distances_km: profile.points.map((p) => round(p.distance, 4)),
+            distances_m: profile.points.map((p) => round(p.distance * 1000, 1)),
+            elevations_m: profile.points.map((p) => round(p.elevation, 2)),
           },
           geometry: {
             type: 'LineString',
@@ -801,8 +811,48 @@ export function exportToGeoJson(profile: ElevationProfile): string {
   );
 }
 
+/**
+ * JSON completo: conserva todos los campos del perfil (compatibilidad) y
+ * explicita los valores por punto. Cada elemento de points lleva index,
+ * distance_km y distance_m (distancia acumulada desde el origen),
+ * elevation_m (altitud en metros), lat, lng y slope_pct, ademas de los
+ * campos heredados distance (km), elevation (m) y slope (%). Los totales
+ * quedan en stats (heredado) y resumidos en summary.
+ */
 export function exportToJson(profile: ElevationProfile): string {
-  return JSON.stringify(profile, null, 2);
+  const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
+  return JSON.stringify(
+    {
+      ...profile,
+      units: { distance: 'km', distance_m: 'm', elevation: 'm', slope: '%' },
+      summary: {
+        pointCount: profile.points.length,
+        totalDistanceKm: profile.stats.totalDistance,
+        totalDistanceM: round(profile.stats.totalDistance * 1000, 1),
+        elevationGainM: profile.stats.elevationGain,
+        elevationLossM: profile.stats.elevationLoss,
+        minElevationM: profile.stats.minElevation,
+        maxElevationM: profile.stats.maxElevation,
+        avgElevationM: profile.stats.avgElevation,
+        startElevationM: profile.stats.startElevation,
+        endElevationM: profile.stats.endElevation,
+      },
+      points: profile.points.map((p, i) => ({
+        index: i,
+        distance: p.distance,
+        distance_km: round(p.distance, 4),
+        distance_m: round(p.distance * 1000, 1),
+        elevation: p.elevation,
+        elevation_m: round(p.elevation, 2),
+        lat: p.lat,
+        lng: p.lng,
+        slope: p.slope,
+        slope_pct: round(p.slope, 2),
+      })),
+    },
+    null,
+    2
+  );
 }
 
 export const IMPORT_MAX_BYTES = 8 * 1024 * 1024; // 8 MB

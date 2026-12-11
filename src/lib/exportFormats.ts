@@ -3,7 +3,7 @@
  */
 
 import type { ElevationProfile } from '../types';
-import { escapeXml, neutralizeCsvValue } from './textSafety';
+import { escapeXml } from './textSafety';
 
 function slug(name: string): string {
   return (
@@ -19,31 +19,16 @@ export function profileFileBase(profile: ElevationProfile): string {
   return slug(profile.name);
 }
 
-/** CSV with metadata header comments + samples */
+/**
+ * CSV tabular: cabecera en la primera fila y una fila por punto, con
+ * distancia respecto al origen (distance_km / distance_m) y altitud
+ * (elevation_m). Mismo formato que exportToCsv en elevationService.
+ */
 export function exportToCsvRich(profile: ElevationProfile): string {
-  const meta = [
-    `# Elevation Profile Studio`,
-    `# name: ${neutralizeCsvValue(profile.name)}`,
-    `# createdAt: ${profile.createdAt}`,
-    `# providerId: ${profile.providerId}`,
-    `# providerName: ${neutralizeCsvValue(profile.providerName ?? '')}`,
-    `# model: ${neutralizeCsvValue(profile.modelName ?? '')}`,
-    `# modelResolution: ${neutralizeCsvValue(profile.modelResolution ?? '')}`,
-    `# sampleSeparationM: ${profile.sampleSeparationM ?? ''}`,
-    `# sampleCount: ${profile.sampleCount ?? profile.points.length}`,
-    `# quality: ${profile.quality}`,
-    `# totalDistanceKm: ${profile.stats.totalDistance}`,
-    `# elevationGainM: ${profile.stats.elevationGain}`,
-    `# elevationLossM: ${profile.stats.elevationLoss}`,
-    `# minElevationM: ${profile.stats.minElevation}`,
-    `# maxElevationM: ${profile.stats.maxElevation}`,
-    `# avgElevationM: ${profile.stats.avgElevation}`,
-    `# responseMs: ${profile.responseMs ?? ''}`,
-  ];
-  const lines = [...meta, 'index,distance_km,elevation_m,lat,lng,slope_pct'];
+  const lines = ['index,distance_km,distance_m,elevation_m,lat,lng,slope_pct'];
   profile.points.forEach((p, i) => {
     lines.push(
-      `${i},${p.distance.toFixed(4)},${p.elevation.toFixed(2)},${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.slope.toFixed(2)}`
+      `${i},${p.distance.toFixed(4)},${(p.distance * 1000).toFixed(1)},${p.elevation.toFixed(2)},${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.slope.toFixed(2)}`
     );
   });
   return lines.join('\n');
@@ -206,7 +191,9 @@ export const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /**
- * Generate a real OOXML (.xlsx) workbook with Estadisticas, Muestras, and Metadatos sheets.
+ * Generate a real OOXML (.xlsx) workbook: Puntos (una fila por punto, con
+ * distancia desde el origen y altitud, celdas numericas) como primera hoja,
+ * Estadisticas (valores totales) y Metadatos.
  */
 export function exportToXlsxBytes(profile: ElevationProfile): Uint8Array<ArrayBuffer> {
   const statsRows: CellValue[][] = [
@@ -237,10 +224,11 @@ export function exportToXlsxBytes(profile: ElevationProfile): Uint8Array<ArrayBu
   ];
 
   const sampleRows: CellValue[][] = [
-    ['index', 'distance_km', 'elevation_m', 'lat', 'lng', 'slope_pct'],
+    ['index', 'distance_km', 'distance_m', 'elevation_m', 'lat', 'lng', 'slope_pct'],
     ...profile.points.map((p, i) => [
       i,
       Math.round(p.distance * 10000) / 10000,
+      Math.round(p.distance * 1000 * 10) / 10,
       Math.round(p.elevation * 100) / 100,
       p.lat,
       p.lng,
@@ -287,8 +275,8 @@ export function exportToXlsxBytes(profile: ElevationProfile): Uint8Array<ArrayBu
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Estadisticas" sheetId="1" r:id="rId1"/>
-    <sheet name="Muestras" sheetId="2" r:id="rId2"/>
+    <sheet name="Puntos" sheetId="1" r:id="rId1"/>
+    <sheet name="Estadisticas" sheetId="2" r:id="rId2"/>
     <sheet name="Metadatos" sheetId="3" r:id="rId3"/>
   </sheets>
 </workbook>`;
@@ -329,8 +317,8 @@ export function exportToXlsxBytes(profile: ElevationProfile): Uint8Array<ArrayBu
     { name: 'xl/workbook.xml', content: workbook },
     { name: 'xl/_rels/workbook.xml.rels', content: workbookRels },
     { name: 'xl/styles.xml', content: styles },
-    { name: 'xl/worksheets/sheet1.xml', content: buildSheetXml(statsRows) },
-    { name: 'xl/worksheets/sheet2.xml', content: buildSheetXml(sampleRows) },
+    { name: 'xl/worksheets/sheet1.xml', content: buildSheetXml(sampleRows) },
+    { name: 'xl/worksheets/sheet2.xml', content: buildSheetXml(statsRows) },
     { name: 'xl/worksheets/sheet3.xml', content: buildSheetXml(metaRows) },
   ]);
 }

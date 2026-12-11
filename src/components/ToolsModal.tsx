@@ -71,7 +71,7 @@ export const ToolsModal: React.FC<ToolsModalProps> = ({
   const handleExportCsv = () => {
     if (!activeProfile) return;
     downloadBlob(exportToCsv(activeProfile), `${base}_elevation.csv`, 'text/csv;charset=utf-8');
-    flash('CSV descargado (incluye metadatos en cabecera).');
+    flash('CSV descargado: una fila por punto, con distancia y altitud.');
   };
 
   const handleExportGpx = () => {
@@ -87,13 +87,13 @@ export const ToolsModal: React.FC<ToolsModalProps> = ({
       `${base}.geojson`,
       'application/geo+json'
     );
-    flash('GeoJSON descargado.');
+    flash('GeoJSON descargado: distancia y altitud por punto en properties.');
   };
 
   const handleExportJson = () => {
     if (!activeProfile) return;
     downloadBlob(exportToJson(activeProfile), `${base}_full.json`, 'application/json');
-    flash('JSON completo descargado.');
+    flash('JSON descargado: puntos con distancia y altitud, mas resumen total.');
   };
 
   const handleExportXlsx = () => {
@@ -103,7 +103,7 @@ export const ToolsModal: React.FC<ToolsModalProps> = ({
       `${base}_analisis.xlsx`,
       XLSX_MIME
     );
-    flash('Excel (.xlsx) descargado: hojas Estadisticas, Muestras y Metadatos.');
+    flash('Excel (.xlsx) descargado: hojas Puntos, Estadisticas y Metadatos.');
   };
 
   const handleExportPng = () => {
