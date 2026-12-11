@@ -69,8 +69,14 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
     const chart = echarts.init(chartRef.current);
     chartInstanceRef.current = chart;
 
-    const handleResize = () => chart.resize();
-    window.addEventListener('resize', handleResize);
+    // ResizeObserver: el gráfico sigue al divisor mapa/perfil sin escuchar
+    // resize global; se limita a un resize por frame.
+    let raf = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => chart.resize());
+    });
+    observer.observe(chartRef.current);
 
     chart.on('updateAxisPointer', (event: unknown) => {
       const ev = event as { axesInfo?: { value?: number }[] };
@@ -173,7 +179,8 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
     }
 
     return () => {
-      window.removeEventListener('resize', handleResize);
+      cancelAnimationFrame(raf);
+      observer.disconnect();
       if (exportApiRef) exportApiRef.current = null;
       chart.dispose();
       chartInstanceRef.current = null;
@@ -450,11 +457,9 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
 
   return (
     <div
-      className={`bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col transition-all duration-300 relative shrink-0 ${
-        isExpanded ? 'h-[500px]' : 'h-64'
-      }`}
+      className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col relative h-full min-h-0"
     >
-      <div className="flex items-center justify-between px-4 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-100 dark:border-slate-800 select-none gap-2 flex-wrap">
+      <div className="flex items-center justify-between px-3 py-1 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-100 dark:border-slate-800 select-none gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
             Perfil topográfico
