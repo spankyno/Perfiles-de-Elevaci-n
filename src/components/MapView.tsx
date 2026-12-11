@@ -135,12 +135,22 @@ export const MapView: React.FC<MapViewProps> = ({
       onFinishDrawRef.current(true);
     });
 
-    // Fix size after mount
+    // Fix size after mount and whenever the layout resizes the map
+    // (splitter drag, profile panel appearing/disappearing, window resize).
+    // ResizeObserver + rAF: como mucho un invalidateSize por frame.
+    let raf = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => map.invalidateSize());
+    });
+    observer.observe(mapContainerRef.current);
     requestAnimationFrame(() => {
       map.invalidateSize();
     });
 
     return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
       map.remove();
       mapInstanceRef.current = null;
       markersGroupRef.current = null;
@@ -355,9 +365,9 @@ export const MapView: React.FC<MapViewProps> = ({
 
   return (
     <div
-      className={`relative w-full bg-slate-100 dark:bg-slate-950 overflow-hidden ${
-        expanded || isDraw ? 'flex-[2] min-h-[420px]' : 'flex-1 min-h-[280px]'
-      } ${isDraw ? 'cursor-crosshair' : ''}`}
+      className={`relative w-full h-full min-h-0 bg-slate-100 dark:bg-slate-950 overflow-hidden ${
+        isDraw ? 'cursor-crosshair' : ''
+      }`}
     >
       <div ref={mapContainerRef} className="w-full h-full z-10 absolute inset-0" />
 

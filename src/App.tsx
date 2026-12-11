@@ -11,6 +11,7 @@ import { ElevationChart } from './components/ElevationChart';
 import { StatsPanel } from './components/StatsPanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { Footer } from './components/Footer';
+import { GripHorizontal, Map as MapIcon, ChartArea, RotateCcw } from 'lucide-react';
 
 const ToolsModal = lazy(() =>
   import('./components/ToolsModal').then((m) => ({ default: m.ToolsModal }))
@@ -143,7 +144,9 @@ export default function App() {
   const [suggestAltProvider, setSuggestAltProvider] = useState(false);
   const [interactionMode, setInteractionMode] = useState<MapInteractionMode>('idle');
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [isChartExpanded, setIsChartExpanded] = useState(false);
+  // Reparto vertical mapa/perfil (% de alto para el mapa). Solo aplica
+  // cuando hay perfil generado; sin perfil el mapa ocupa todo el área.
+  const [mapSharePct, setMapSharePct] = useState(60);
 
   const [isToolsOpen, setIsToolsOpen] = useState(false);
   const [isDemComparisonOpen, setIsDemComparisonOpen] = useState(false);
@@ -173,6 +176,8 @@ export default function App() {
   waypointsRef.current = waypoints;
   const draftBeforeDrawRef = useRef<LatLng[]>([]);
   const lastPointAtRef = useRef(0);
+  const splitAreaRef = useRef<HTMLDivElement | null>(null);
+  const splitRafRef = useRef(0);
 
   useEffect(() => {
     saveSettings({
@@ -453,6 +458,43 @@ export default function App() {
 
   const isDrawing = interactionMode === 'draw';
   const showStatusBar = true;
+  const hasProfile = !!activeProfile && activeProfile.points.length > 0;
+
+  // Divisor horizontal mapa/perfil: pointer events + un setState por frame.
+  // Sin librerías; Leaflet/ECharts se reajustan con ResizeObserver.
+  const clampMapShare = (pct: number) => Math.min(75, Math.max(25, pct));
+  const handleSplitterPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const move = (clientY: number) => {
+      const rect = splitAreaRef.current?.getBoundingClientRect();
+      if (!rect || rect.height === 0) return;
+      const pct = clampMapShare(((clientY - rect.top) / rect.height) * 100);
+      cancelAnimationFrame(splitRafRef.current);
+      splitRafRef.current = requestAnimationFrame(() => setMapSharePct(pct));
+    };
+    move(e.clientY);
+    const onMove = (ev: PointerEvent) => move(ev.clientY);
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+  const handleSplitterKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 10 : 2;
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setMapSharePct((v) => clampMapShare(v - step));
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setMapSharePct((v) => clampMapShare(v + step));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setMapSharePct(60);
+    }
+  };
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-100 dark:bg-slate-950 font-sans antialiased text-slate-900 dark:text-slate-100 transition-colors">
@@ -608,42 +650,107 @@ export default function App() {
         </div>
 
         <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden relative">
-          <MapView
-            waypoints={waypoints}
-            activeProfile={activeProfile}
-            interactionMode={interactionMode}
-            onAddPoint={handleAddDrawPoint}
-            onFinishDraw={handleFinishDraw}
-            onUndoPoint={handleUndoPoint}
-            onCancelDraw={handleCancelDraw}
-            onMoveWaypoint={handleMoveWaypoint}
-            hoveredIndex={hoveredIndex}
-            expanded={isDrawing}
-          />
+          {/* Área divisible mapa/perfil. Sin perfil generado (o dibujando)
+              el mapa ocupa todo el alto; el perfil solo aparece al generarse. */}
+          <div ref={splitAreaRef} className="flex-1 flex flex-col min-h-0 relative">
+            <div
+              className="min-h-0"
+              style={
+                hasProfile && !isDrawing
+                  ? { flex: `0 0 ${mapSharePct}%` }
+                  : { flex: '1 1 auto' }
+              }
+            >
+              <MapView
+                waypoints={waypoints}
+                activeProfile={activeProfile}
+                interactionMode={interactionMode}
+                onAddPoint={handleAddDrawPoint}
+                onFinishDraw={handleFinishDraw}
+                onUndoPoint={handleUndoPoint}
+                onCancelDraw={handleCancelDraw}
+                onMoveWaypoint={handleMoveWaypoint}
+                hoveredIndex={hoveredIndex}
+                expanded={isDrawing}
+              />
+            </div>
 
-          {/* Hide chart/stats while drawing so the map stays visible */}
-          {!isDrawing && (
-            <>
-              <ElevationChart
-                activeProfile={activeProfile}
-                unitSystem={unitSystem}
-                showSlopes={qualityConfig.showSlopes}
-                isDarkMode={isDarkMode}
-                onHoverPoint={setHoveredIndex}
-                isExpanded={isChartExpanded}
-                onToggleExpand={() => setIsChartExpanded(!isChartExpanded)}
-                onRangeStats={handleRangeStats}
-                exportApiRef={chartExportRef}
-              />
-              <StatsPanel
-                activeProfile={activeProfile}
-                unitSystem={unitSystem}
-                showAdvancedStats={qualityConfig.showAdvancedStats}
-                rangeStats={rangeStats}
-                rangeSlopeDistribution={rangeSlopeDistribution}
-                rangeLabel={rangeLabel}
-              />
-            </>
+            {hasProfile && !isDrawing && (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Divisor entre mapa y perfil topográfico. Arrastra o usa las flechas arriba y abajo."
+                  aria-valuemin={25}
+                  aria-valuemax={75}
+                  aria-valuenow={Math.round(mapSharePct)}
+                  aria-valuetext={`Mapa ${Math.round(mapSharePct)}%, perfil ${100 - Math.round(mapSharePct)}%`}
+                  tabIndex={0}
+                  onPointerDown={handleSplitterPointerDown}
+                  onKeyDown={handleSplitterKeyDown}
+                  onDoubleClick={() => setMapSharePct(60)}
+                  className="relative shrink-0 h-7 flex items-center justify-center bg-slate-100 dark:bg-slate-800 border-y border-slate-200 dark:border-slate-700 cursor-row-resize touch-none select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  title="Arrastra para repartir el alto entre mapa y perfil. Doble clic: restablecer."
+                >
+                  <GripHorizontal className="w-5 h-5 text-slate-400 dark:text-slate-500 pointer-events-none" />
+                  <div className="absolute right-1.5 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setMapSharePct(75)}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      title="Mapa más grande"
+                      aria-label="Mapa más grande"
+                    >
+                      <MapIcon className="w-3 h-3" /> Mapa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMapSharePct(25)}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      title="Perfil más grande"
+                      aria-label="Perfil más grande"
+                    >
+                      <ChartArea className="w-3 h-3" /> Perfil
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMapSharePct(60)}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      title="Restablecer reparto (mapa 60% / perfil 40%)"
+                      aria-label="Restablecer reparto entre mapa y perfil"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex-1 min-h-0">
+                  <ElevationChart
+                    activeProfile={activeProfile}
+                    unitSystem={unitSystem}
+                    showSlopes={qualityConfig.showSlopes}
+                    isDarkMode={isDarkMode}
+                    onHoverPoint={setHoveredIndex}
+                    isExpanded={mapSharePct <= 30}
+                    onToggleExpand={() =>
+                      setMapSharePct((v) => (v <= 30 ? 60 : 25))
+                    }
+                    onRangeStats={handleRangeStats}
+                    exportApiRef={chartExportRef}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          {hasProfile && !isDrawing && (
+            <StatsPanel
+              activeProfile={activeProfile}
+              unitSystem={unitSystem}
+              showAdvancedStats={qualityConfig.showAdvancedStats}
+              rangeStats={rangeStats}
+              rangeSlopeDistribution={rangeSlopeDistribution}
+              rangeLabel={rangeLabel}
+            />
           )}
         </div>
       </main>
