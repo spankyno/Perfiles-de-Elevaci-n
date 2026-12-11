@@ -12,6 +12,8 @@
 interface Env {
   OPEN_TOPOGRAPHY_API_KEY?: string;
   ALLOWED_ORIGINS?: string;
+  /** 'development' permite localhost en CORS; en producción, 'production'. */
+  ENVIRONMENT?: string;
 }
 
 interface LatLng {
@@ -49,39 +51,56 @@ const MAX_OPENTOPOGRAPHY_POINTS = 25;
 const IP_WINDOW_MS = 60_000;
 const IP_MAX_REQUESTS = 40;
 const HEALTH_CACHE_TTL_MS = 45_000;
+// A3/M3: techo global por aislado, además del límite por IP. Sigue siendo
+// en memoria por aislado (sin KV/Durable Objects, menor impacto de
+// despliegue): no es un límite global entre aislados; para abuso
+// distribuido serio, Cloudflare Rate Limiting/WAF o KV/DO delante.
+const GLOBAL_WINDOW_MS = 60_000;
+const GLOBAL_MAX_REQUESTS = 600;
+const PRODUCTION_ORIGIN = 'https://perfil-elevacion.pages.dev';
 
 const ipHits = new Map<string, number[]>();
 const upstreamLastCall = new Map<string, number>();
+let globalHits: number[] = [];
+let healthInFlight: Promise<HealthSnapshot> | null = null;
+let lastHealthProbeAt = 0;
 
-let cachedHealth: {
+interface HealthSnapshot {
   checkedAt: number;
   providers: Record<
     string,
     { status: 'active' | 'degraded' | 'offline'; latencyMs?: number; reason?: string; configured?: boolean }
   >;
-} | null = null;
+}
+
+let cachedHealth: HealthSnapshot | null = null;
 
 function isOriginAllowed(origin: string | null, requestUrl: URL, env: Env): boolean {
   if (!origin) return true; // same-origin navigation or non-browser client
   if (origin === requestUrl.origin) return true;
 
-  try {
-    const parsed = new URL(origin);
-    if (
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:')
-    ) {
-      return true;
+  // B3: localhost solo en desarrollo explícito.
+  if (env.ENVIRONMENT === 'development') {
+    try {
+      const parsed = new URL(origin);
+      if (
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
     }
-  } catch {
-    return false;
   }
 
+  // Dominio de producción exacto, más los orígenes configurados en
+  // ALLOWED_ORIGINS (en Cloudflare: https://perfil-elevacion.pages.dev).
   const extra = (env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  return extra.includes(origin);
+  return origin === PRODUCTION_ORIGIN || extra.includes(origin);
 }
 
 function baseHeaders(origin: string | null, allowed: boolean): HeadersInit {
@@ -139,6 +158,14 @@ function checkIpRateLimit(ip: string): boolean {
       if (v.every((t) => now - t >= IP_WINDOW_MS)) ipHits.delete(k);
     }
   }
+  return true;
+}
+
+function checkGlobalRateLimit(): boolean {
+  const now = Date.now();
+  globalHits = globalHits.filter((t) => now - t < GLOBAL_WINDOW_MS);
+  if (globalHits.length >= GLOBAL_MAX_REQUESTS) return false;
+  globalHits.push(now);
   return true;
 }
 
@@ -513,6 +540,10 @@ async function fetchOpenTopography(
   for (const p of points) {
     await paceUpstream('opentopography_api', 250);
     apiRequests++;
+    // M6 verificado en el código real: la clave viene solo de
+    // env.OPEN_TOPOGRAPHY_API_KEY (servidor) y la API de OpenTopography
+    // la exige como parámetro de query. Nunca registrar upstreamUrl en
+    // logs ni devolverla al cliente.
     const upstreamUrl =
       `https://portal.opentopography.org/API/v1/elevation` +
       `?longitude=${encodeURIComponent(String(p.lng))}` +
@@ -586,9 +617,38 @@ async function probe(
   }
 }
 
-async function handleHealth(env: Env, force: boolean, passive: boolean) {
+async function probeProviders(env: Env): Promise<HealthSnapshot> {
+  const hasOtKey = Boolean(env.OPEN_TOPOGRAPHY_API_KEY && env.OPEN_TOPOGRAPHY_API_KEY.trim());
+  const [ign, otd, oe, eu] = await Promise.all([
+    probe('ign_mdt05', 'https://api-processes.idee.es/processes/getElevation?f=json'),
+    probe('opentopodata', 'https://api.opentopodata.org/v1/srtm30m?locations=0,0'),
+    probe('openelevation', 'https://api.open-elevation.com/api/v1/lookup?locations=0,0'),
+    probe('free_elevation', 'https://www.elevation-api.eu/v1/elevation/0/0?json', [200, 501]),
+  ]);
+  cachedHealth = {
+    checkedAt: Date.now(),
+    providers: {
+      ign_mdt05: ign,
+      opentopodata: otd,
+      opentopodata_eudem: otd,
+      openelevation: oe,
+      free_elevation: eu,
+      opentopography: hasOtKey
+        ? { status: 'active', configured: true }
+        : { status: 'offline', configured: false, reason: 'Sin OPEN_TOPOGRAPHY_API_KEY en servidor' },
+    },
+  };
+  return cachedHealth;
+}
+
+async function handleHealth(env: Env, force: boolean, passive: boolean): Promise<HealthSnapshot> {
   const now = Date.now();
-  if (!force && cachedHealth && now - cachedHealth.checkedAt < HEALTH_CACHE_TTL_MS) {
+  // A3: force=1 ya no salta la ventana mínima entre sondeos. Solo sondea
+  // si la caché caducó; dentro de la ventana devuelve la caché.
+  if (cachedHealth && now - cachedHealth.checkedAt < HEALTH_CACHE_TTL_MS) {
+    return cachedHealth;
+  }
+  if (force && cachedHealth && now - lastHealthProbeAt < HEALTH_CACHE_TTL_MS) {
     return cachedHealth;
   }
 
@@ -615,27 +675,15 @@ async function handleHealth(env: Env, force: boolean, passive: boolean) {
     };
   }
 
-  const [ign, otd, oe, eu] = await Promise.all([
-    probe('ign_mdt05', 'https://api-processes.idee.es/processes/getElevation?f=json'),
-    probe('opentopodata', 'https://api.opentopodata.org/v1/srtm30m?locations=0,0'),
-    probe('openelevation', 'https://api.open-elevation.com/api/v1/lookup?locations=0,0'),
-    probe('free_elevation', 'https://www.elevation-api.eu/v1/elevation/0/0?json', [200, 501]),
-  ]);
-
-  cachedHealth = {
-    checkedAt: now,
-    providers: {
-      ign_mdt05: ign,
-      opentopodata: otd,
-      opentopodata_eudem: otd,
-      openelevation: oe,
-      free_elevation: eu,
-      opentopography: hasOtKey
-        ? { status: 'active', configured: true }
-        : { status: 'offline', configured: false, reason: 'Sin OPEN_TOPOGRAPHY_API_KEY en servidor' },
-    },
-  };
-  return cachedHealth;
+  // A3: single-flight por ventana — peticiones concurrentes comparten un
+  // único sondeo a los 4 proveedores en vez de amplificarlo.
+  if (!healthInFlight) {
+    lastHealthProbeAt = now;
+    healthInFlight = probeProviders(env).finally(() => {
+      healthInFlight = null;
+    });
+  }
+  return healthInFlight;
 }
 
 export async function onRequest(context: {
@@ -657,6 +705,17 @@ export async function onRequest(context: {
 
   const subPath = url.pathname.replace(/^\/api\/?/, '');
 
+  // A3: rate limit por IP y techo global ANTES de /api/health (y del resto).
+  if (!checkIpRateLimit(getClientIp(request)) || !checkGlobalRateLimit()) {
+    return jsonResponse(
+      { error: 'Demasiadas peticiones. Espera un minuto.', code: 'quota' },
+      429,
+      origin,
+      true,
+      { 'Retry-After': '60' }
+    );
+  }
+
   if (subPath === 'health' && request.method === 'GET') {
     const force = url.searchParams.get('force') === '1';
     const passive = url.searchParams.get('passive') === '1';
@@ -673,19 +732,9 @@ export async function onRequest(context: {
     );
   }
 
-  if (!checkIpRateLimit(getClientIp(request))) {
-    return jsonResponse(
-      { error: 'Demasiadas peticiones desde esta IP. Espera un minuto.', code: 'quota' },
-      429,
-      origin,
-      true,
-      { 'Retry-After': '60' }
-    );
-  }
-
   if (subPath === 'elevation' && request.method === 'POST') {
     const parsed = await readJsonLimited(request);
-    if (!parsed.ok) {
+    if (parsed.ok === false) {
       return jsonResponse({ error: parsed.error, code: 'invalid' }, parsed.status, origin, true);
     }
 
@@ -750,7 +799,7 @@ export async function onRequest(context: {
 
   if (subPath === 'profile' && request.method === 'POST') {
     const parsed = await readJsonLimited(request);
-    if (!parsed.ok) {
+    if (parsed.ok === false) {
       return jsonResponse({ error: parsed.error, code: 'invalid' }, parsed.status, origin, true);
     }
 

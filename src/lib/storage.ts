@@ -34,12 +34,98 @@ const DEFAULT_QUALITY: AnalysisQualityConfig = {
   showAdvancedStats: true,
 };
 
+const PROVIDER_IDS = new Set([
+  'auto',
+  'ign_mdt05',
+  'opentopodata',
+  'opentopodata_eudem',
+  'openelevation',
+  'free_elevation',
+  'opentopography',
+]);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function validQualityConfig(raw: unknown): AnalysisQualityConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  const modes = ['fast', 'balanced', 'precise', 'custom'];
+  const interpolations = ['bilinear', 'bicubic', 'nearest'];
+  const out: AnalysisQualityConfig = { ...DEFAULT_QUALITY };
+  if (typeof raw.mode === 'string' && modes.includes(raw.mode)) {
+    out.mode = raw.mode as AnalysisQualityConfig['mode'];
+  }
+  if (
+    typeof raw.sampleSeparation === 'number' &&
+    Number.isFinite(raw.sampleSeparation) &&
+    raw.sampleSeparation >= 5 &&
+    raw.sampleSeparation <= 500
+  ) {
+    out.sampleSeparation = raw.sampleSeparation;
+  }
+  if (typeof raw.modelResolution === 'string' && raw.modelResolution.length <= 32) {
+    out.modelResolution = raw.modelResolution;
+  }
+  if (typeof raw.interpolation === 'string' && interpolations.includes(raw.interpolation)) {
+    out.interpolation = raw.interpolation as AnalysisQualityConfig['interpolation'];
+  }
+  for (const key of ['smoothing', 'showSlopes', 'showSamples', 'showAdvancedStats'] as const) {
+    if (typeof raw[key] === 'boolean') out[key] = raw[key];
+  }
+  return out;
+}
+
+function validWaypoints(raw: unknown): LatLng[] | undefined {
+  if (!Array.isArray(raw) || raw.length > 1000) return undefined;
+  const out: LatLng[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) return undefined;
+    const { lat, lng } = item;
+    if (
+      typeof lat !== 'number' ||
+      typeof lng !== 'number' ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      return undefined;
+    }
+    out.push({ lat, lng });
+  }
+  return out;
+}
+
+/**
+ * B4: validación con esquema mínimo, sin dependencias. Solo se aceptan
+ * campos conocidos con tipo y rango válidos; el resto se descarta y la app
+ * usa sus valores por defecto.
+ */
 export function loadSettings(): Partial<AppSettings> {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return {};
+    const out: Partial<AppSettings> = {};
+    if (parsed.unitSystem === 'metric' || parsed.unitSystem === 'imperial') {
+      out.unitSystem = parsed.unitSystem;
+    }
+    if (typeof parsed.isDarkMode === 'boolean') out.isDarkMode = parsed.isDarkMode;
+    if (typeof parsed.selectedProviderId === 'string' && PROVIDER_IDS.has(parsed.selectedProviderId)) {
+      out.selectedProviderId = parsed.selectedProviderId;
+    }
+    const qualityConfig = validQualityConfig(parsed.qualityConfig);
+    if (qualityConfig) out.qualityConfig = qualityConfig;
+    const lastWaypoints = validWaypoints(parsed.lastWaypoints);
+    if (lastWaypoints) out.lastWaypoints = lastWaypoints;
+    if (typeof parsed.lastRouteName === 'string' && parsed.lastRouteName.length <= 200) {
+      out.lastRouteName = parsed.lastRouteName;
+    }
+    return out;
   } catch {
     return {};
   }

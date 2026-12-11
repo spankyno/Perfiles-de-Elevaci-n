@@ -12,11 +12,12 @@ export default defineConfig({
   },
   server: {
     port: 3000,
-    host: true,
+    // Solo localhost por defecto (A2): no exponer el dev server en red.
+    host: 'localhost',
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    sourcemap: false, // B6: no publicar source maps en producción
     rollupOptions: {
       output: {
         manualChunks: {

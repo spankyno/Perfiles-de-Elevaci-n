@@ -34,6 +34,7 @@ import { OpenElevationAdapter } from './providers/openelevation';
 import { ElevationApiEuAdapter } from './providers/elevationapi';
 import { OpenTopographyAdapter } from './providers/opentopography';
 import { proxyElevations, proxyHealth, proxyProfile } from './proxyClient';
+import { escapeXml, neutralizeCsvValue } from '../lib/textSafety';
 
 export const DEM_PROVIDERS: DemProvider[] = [
   {
@@ -290,6 +291,11 @@ async function fetchElevationsWithCache(
       return proxied.results;
     }
     apiRequests += estimateBatchRequests(resolvedId, missing.length);
+    // M4 (menor impacto): el fallback directo se mantiene para desarrollo
+    // local sin Worker, pero solo para proveedores públicos sin clave
+    // (OpenTopography es siempre vía proxy) y cada adaptador ya pasa por
+    // el rate limiter del cliente (src/lib/rateLimiter.ts). El proxy sigue
+    // siendo la ruta preferida y la única en producción con Worker.
     return adapter.getElevations(missing, signal);
   });
 
@@ -704,12 +710,12 @@ export function exportToCsv(profile: ElevationProfile): string {
   // Re-export rich CSV with metadata comments
   const meta = [
     `# Elevation Profile Studio`,
-    `# name: ${profile.name}`,
+    `# name: ${neutralizeCsvValue(profile.name)}`,
     `# createdAt: ${profile.createdAt}`,
     `# providerId: ${profile.providerId}`,
-    `# providerName: ${profile.providerName ?? ''}`,
-    `# model: ${profile.modelName ?? ''}`,
-    `# modelResolution: ${profile.modelResolution ?? ''}`,
+    `# providerName: ${neutralizeCsvValue(profile.providerName ?? '')}`,
+    `# model: ${neutralizeCsvValue(profile.modelName ?? '')}`,
+    `# modelResolution: ${neutralizeCsvValue(profile.modelResolution ?? '')}`,
     `# sampleSeparationM: ${profile.sampleSeparationM ?? ''}`,
     `# sampleCount: ${profile.sampleCount ?? profile.points.length}`,
     `# quality: ${profile.quality}`,
@@ -799,16 +805,42 @@ export function exportToJson(profile: ElevationProfile): string {
   return JSON.stringify(profile, null, 2);
 }
 
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 export const IMPORT_MAX_BYTES = 8 * 1024 * 1024; // 8 MB
 export const IMPORT_MAX_POINTS = 5000;
+export const IMPORT_MAX_GEOJSON_DEPTH = 10;
+
+/**
+ * B5: rechaza JSON con anidamiento excesivo antes de parsearlo/procesarlo.
+ * Escaneo lineal que ignora llaves dentro de cadenas (con escapes).
+ * Nota GPX/KML: se mantiene el parseo por regex de etiquetas numéricas
+ * (lat/lon y <coordinates>); no procesa entidades XML ni ejecuta marcado,
+ * por lo que introducir un parser XML completo tendría más impacto y
+ * superficie (entidades/XXE según el parser) que beneficio hoy. Revisar
+ * si el formato de importación crece en complejidad.
+ */
+function assertJsonDepthWithinLimit(text: string, maxDepth: number): void {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{' || ch === '[') {
+      depth++;
+      if (depth > maxDepth) {
+        throw new Error(`GeoJSON demasiado anidado (profundidad > ${maxDepth}).`);
+      }
+    } else if (ch === '}' || ch === ']') {
+      depth = Math.max(0, depth - 1);
+    }
+  }
+}
 export const IMPORT_TARGET_POINTS = 400;
 
 function isValidCoord(lat: number, lng: number): boolean {
@@ -861,6 +893,7 @@ export function parseGpx(text: string): LatLng[] {
 
 /** Parse GeoJSON LineString / MultiLineString / GeometryCollection / Feature(s) */
 export function parseGeoJson(text: string): LatLng[] {
+  assertJsonDepthWithinLimit(text, IMPORT_MAX_GEOJSON_DEPTH);
   const data = JSON.parse(text);
   const pts: LatLng[] = [];
 
@@ -875,8 +908,11 @@ export function parseGeoJson(text: string): LatLng[] {
     }
   };
 
-  const handleGeom = (g: { type?: string; coordinates?: unknown; geometries?: unknown[] } | null) => {
-    if (!g || !g.type) return;
+  const handleGeom = (
+    g: { type?: string; coordinates?: unknown; geometries?: unknown[] } | null,
+    depth = 0
+  ) => {
+    if (!g || !g.type || depth > IMPORT_MAX_GEOJSON_DEPTH) return;
     switch (g.type) {
       case 'LineString':
         addLine(g.coordinates);
@@ -898,7 +934,8 @@ export function parseGeoJson(text: string): LatLng[] {
         break;
       case 'GeometryCollection':
         if (Array.isArray(g.geometries)) {
-          for (const sub of g.geometries) handleGeom(sub as { type?: string; coordinates?: unknown });
+          for (const sub of g.geometries)
+            handleGeom(sub as { type?: string; coordinates?: unknown }, depth + 1);
         }
         break;
       default:

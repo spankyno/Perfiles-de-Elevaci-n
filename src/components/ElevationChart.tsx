@@ -260,7 +260,7 @@ export const ElevationChart: React.FC<ElevationChartProps> = ({
           ],
           label: {
             fontSize: 10,
-            formatter: (param: { value?: number }) => `${param.value} ${unitLabel}`,
+            formatter: (param: { value?: unknown }) => `${param.value} ${unitLabel}`,
           },
         },
       });

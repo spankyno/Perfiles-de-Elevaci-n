@@ -375,7 +375,7 @@ export default function App() {
 
   const handleImportFile = async (file: File) => {
     const result = await importTrackFile(file);
-    if (!result.ok) {
+    if (result.ok === false) {
       setStatus('error');
       setStatusMessage(result.error);
       setSuggestAltProvider(false);
