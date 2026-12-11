@@ -3,6 +3,7 @@
  */
 
 import type { ElevationProfile } from '../types';
+import { escapeXml, neutralizeCsvValue } from './textSafety';
 
 function slug(name: string): string {
   return (
@@ -22,12 +23,12 @@ export function profileFileBase(profile: ElevationProfile): string {
 export function exportToCsvRich(profile: ElevationProfile): string {
   const meta = [
     `# Elevation Profile Studio`,
-    `# name: ${profile.name}`,
+    `# name: ${neutralizeCsvValue(profile.name)}`,
     `# createdAt: ${profile.createdAt}`,
     `# providerId: ${profile.providerId}`,
-    `# providerName: ${profile.providerName ?? ''}`,
-    `# model: ${profile.modelName ?? ''}`,
-    `# modelResolution: ${profile.modelResolution ?? ''}`,
+    `# providerName: ${neutralizeCsvValue(profile.providerName ?? '')}`,
+    `# model: ${neutralizeCsvValue(profile.modelName ?? '')}`,
+    `# modelResolution: ${neutralizeCsvValue(profile.modelResolution ?? '')}`,
     `# sampleSeparationM: ${profile.sampleSeparationM ?? ''}`,
     `# sampleCount: ${profile.sampleCount ?? profile.points.length}`,
     `# quality: ${profile.quality}`,
@@ -49,15 +50,6 @@ export function exportToCsvRich(profile: ElevationProfile): string {
 }
 
 // ---- Minimal OOXML (.xlsx) + ZIP (STORE) builder ----
-
-function xmlEscape(s: string): string {
-  return s
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function colRef(colIdx: number): string {
   let n = colIdx + 1;
@@ -87,7 +79,7 @@ function buildSheetXml(rows: CellValue[][], boldFirstRow = true): string {
             return `<c r="${ref}"${styleAttr} t="b"><v>${v ? 1 : 0}</v></c>`;
           }
           const str = v == null ? '' : String(v);
-          return `<c r="${ref}"${styleAttr} t="inlineStr"><is><t xml:space="preserve">${xmlEscape(str)}</t></is></c>`;
+          return `<c r="${ref}"${styleAttr} t="inlineStr"><is><t xml:space="preserve">${escapeXml(str)}</t></is></c>`;
         })
         .join('');
       return `<row r="${rNum}">${cellsXml}</row>`;

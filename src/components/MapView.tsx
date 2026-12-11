@@ -241,6 +241,8 @@ export const MapView: React.FC<MapViewProps> = ({
         autoPan: true,
       });
       if (!isDrawMode) {
+        // M5: nunca pasar texto controlado por el usuario a bindPopup/divIcon
+        // (Leaflet 1.9.4, CVE-2025-69993 latente). Solo constantes y números.
         marker.bindPopup(
           `<b>${isStart ? 'Inicio' : isEnd ? 'Fin' : `Punto ${index + 1}`}</b><br/>${wp.lat.toFixed(6)}, ${wp.lng.toFixed(6)}${draggable ? '<br/><i>Arrastra para mover</i>' : ''}`
         );

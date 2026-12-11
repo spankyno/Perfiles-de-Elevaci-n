@@ -62,7 +62,7 @@ La aplicación **funciona sin ninguna API key** utilizando proveedores públicos
 Si deseas habilitar **OpenTopography (COP30)** a través del proxy `/api/elevation`:
 
 1. En el panel de **Cloudflare Pages → Settings → Environment variables** (o mediante `wrangler pages secret put OPEN_TOPOGRAPHY_API_KEY`), define el secreto `OPEN_TOPOGRAPHY_API_KEY`.
-2. Opcionalmente, configura `ALLOWED_ORIGINS` (lista separada por comas, p. ej. `https://tu-dominio.pages.dev`) si llamas a `/api/*` desde otro origen permitido.
+2. En producción configura `ALLOWED_ORIGINS=https://perfil-elevacion.pages.dev` (dominio exacto) y `ENVIRONMENT=production`. Solo con `ENVIRONMENT=development` se permite además `localhost`/`127.0.0.1` en CORS.
 3. **Nunca** uses el prefijo `VITE_` ni guardes claves en `src/` o en el navegador: el Worker inyecta la clave únicamente en las peticiones salientes del servidor.
 
 ## Arquitectura
