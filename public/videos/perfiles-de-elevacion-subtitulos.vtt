@@ -1,0 +1,19 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:07.260
+Bienvenido a Perfiles de Elevación. En menos de un minuto verás cómo analizar el relieve de cualquier ruta.
+
+00:00:07.260 --> 00:00:16.760
+Empieza dibujando una traza en el mapa, o importa tu archivo GPX, GeoJSON o KML con el botón Importar.
+
+00:00:16.760 --> 00:00:27.100
+Elige la fuente de elevación y la calidad del análisis. En España, el modelo IGN MDT05 ofrece un detalle de cinco metros.
+
+00:00:27.100 --> 00:00:34.840
+Pulsa Generar perfil topográfico. La aplicación muestrea el terreno y dibuja el perfil junto a tu ruta.
+
+00:00:34.840 --> 00:00:43.820
+Revisa la distancia, el ascenso, el descenso, las elevaciones y las pendientes para conocer el esfuerzo real del recorrido.
+
+00:00:43.820 --> 00:00:52.920
+Exporta el resultado en Excel, CSV, GPX, GeoJSON o PNG, y compártelo donde lo necesites. Así de fácil.
