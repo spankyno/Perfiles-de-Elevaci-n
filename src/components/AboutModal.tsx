@@ -58,6 +58,37 @@ export const AboutModal: React.FC<AboutModalProps> = ({
 
         {/* Asymmetric Bento Grid Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
+          {/* Vídeo de uso con pantallas reales de la aplicación */}
+          <figure className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950 shadow-sm">
+            <video
+              controls
+              preload="none"
+              playsInline
+              poster="/videos/perfiles-de-elevacion-poster.jpg"
+              width={1280}
+              height={720}
+              className="w-full h-auto aspect-video block"
+              aria-label="Vídeo: cómo usar Perfiles de Elevación en 53 segundos"
+            >
+              <source src="/videos/perfiles-de-elevacion-como-usarlo.mp4" type="video/mp4" />
+              <track
+                kind="subtitles"
+                src="/videos/perfiles-de-elevacion-subtitulos.vtt"
+                srcLang="es"
+                label="Español"
+                default
+              />
+              Tu navegador no puede reproducir este vídeo.{' '}
+              <a href="/videos/perfiles-de-elevacion-como-usarlo.mp4">
+                Descargar el vídeo (53 s)
+              </a>
+            </video>
+            <figcaption className="px-4 py-2.5 bg-slate-900/95 text-[11px] text-slate-300 border-t border-slate-800">
+              Cómo usar Perfiles de Elevación en 53 segundos: importa tu ruta, genera el
+              perfil y exporta el resultado.
+            </figcaption>
+          </figure>
+
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
             {/* Bento Hero Visual (7 cols): og-image.png adapted cleanly */}
             <div className="md:col-span-7 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950 flex flex-col justify-between shadow-sm">
